@@ -72,4 +72,4 @@ Please never attach real operator dumps or production network data to issues or 
 
 ## License
 
-Azimuth is open-source software. A license file will be added prior to the first tagged release.
+Azimuth is licensed under the [Apache License 2.0](LICENSE).
