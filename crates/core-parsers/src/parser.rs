@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::error::ParserError;
 use crate::output::OutputConfig;
 use crate::report::{InspectReport, ParseProgress, ParseSummary};
+use crate::sink::RowSink;
 use crate::vendor::VendorFormat;
 
 /// Cooperative cancellation flag shared between the caller and a parser.
@@ -74,6 +75,20 @@ pub trait TelecomParser: Send + Sync {
         progress: ProgressSink<'_>,
         cancel: &ParseCancelToken,
     ) -> Result<ParseSummary, ParserError>;
+
+    /// Full parse streaming schema-aligned rows into `sink` instead of files
+    /// (`request.output_dir` is ignored). Used by `azimuth-engine` to load
+    /// DuckDB / Parquet directly.
+    fn parse_with_sink(
+        &self,
+        request: &ParseRequest,
+        sink: &mut dyn RowSink,
+        progress: ProgressSink<'_>,
+        cancel: &ParseCancelToken,
+    ) -> Result<ParseSummary, ParserError> {
+        let _ = (request, sink, progress, cancel);
+        Err(ParserError::NotImplemented("parse_with_sink"))
+    }
 }
 
 /// Helper for implementations: returns `Err(Cancelled)` once the token is set.

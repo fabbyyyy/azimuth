@@ -10,7 +10,6 @@ rust-version.workspace = true
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
 glob = { workspace = true }
@@ -22,12 +21,9 @@ csv = { workspace = true }
 flate2 = { workspace = true }
 zip = { workspace = true }
 sevenz-rust2 = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+calamine = { workspace = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = { workspace = true }
-
-# Some dependencies (archive/XML/XLSX stacks) are declared ahead of the Phase 1
-# parsers and exporters that consume them, so the lockfile is ready. Remove this
-# once every dependency is used.
-[lints.cargo]
-unused_dependencies = "allow"

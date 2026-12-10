@@ -97,8 +97,10 @@ impl VendorFormat {
     ///
     /// Returns `None` when nothing matches; real parsers may refine this further.
     pub fn sniff(head: &[u8]) -> Option<VendorFormat> {
+        let head = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head);
         let text = String::from_utf8_lossy(&head[..head.len().min(16 * 1024)]);
         let lower = text.to_ascii_lowercase();
+        let is_xml = lower.trim_start().starts_with('<');
         if lower.contains("<meascollecfile")
             || (lower.contains("measdata") && lower.contains("measinfo"))
         {
@@ -108,24 +110,47 @@ impl VendorFormat {
             || lower.contains("raml21.xsd")
         {
             Some(Self::NokiaRaml)
-        } else if lower.contains("<bulkcmconfigdatafile") || lower.contains("configdata.xsd") {
+        } else if lower.contains("<spec:syndata")
+            || (lower.contains("<class name=") && lower.contains("<object"))
+        {
+            Some(Self::HuaweiGExport)
+        } else if is_xml
+            && (lower.contains("<mo classname=")
+                || lower.contains("<moi ")
+                || lower.contains("<melocaldn")
+                || (lower.contains("<objecttype") && lower.contains("<fieldname")))
+        {
+            Some(Self::ZteCm)
+        } else if lower.contains("<bulkcmconfigdatafile")
+            || lower.contains("configdata.xsd")
+            || lower.contains("<xn:subnetwork")
+            || lower.contains("<xn:mecontext")
+        {
             if lower.contains("zte") {
                 Some(Self::ZteCm)
             } else {
                 Some(Self::EricssonBulkCm)
             }
-        } else if lower.contains("<spec:syndata")
-            || (lower.contains("<class name=") && lower.contains("<object"))
+        } else if !is_xml
+            && text.lines().any(|l| {
+                let t = l.trim_start();
+                [
+                    "ADD ", "SET ", "MOD ", "ACT ", "DEA ", "BLK ", "UBL ", "UIN ",
+                ]
+                .iter()
+                .any(|v| t.starts_with(v))
+                    && t.contains(':')
+                    && (t.trim_end().ends_with(';') || t.contains('='))
+            })
         {
-            Some(Self::HuaweiGExport)
-        } else if text.lines().any(|l| {
-            let t = l.trim_start();
-            (t.starts_with("ADD ") || t.starts_with("SET ") || t.starts_with("MOD "))
-                && t.contains(':')
-                && t.trim_end().ends_with(';')
-        }) {
             Some(Self::HuaweiCfgMml)
-        } else if lower.contains(".set ") || lower.starts_with("subnetwork,") {
+        } else if !is_xml
+            && (lower.contains(".set ")
+                || lower.trim_start().starts_with("subnetwork,")
+                || lower
+                    .lines()
+                    .any(|l| l.starts_with(".domain ") || l.starts_with(".subnetwork ")))
+        {
             Some(Self::EricssonCnaiV2)
         } else {
             None
@@ -203,5 +228,17 @@ mod tests {
             Some(VendorFormat::HuaweiCfgMml)
         );
         assert_eq!(VendorFormat::sniff(b"hello world"), None);
+        assert_eq!(
+            VendorFormat::sniff(b"<bulkCmConfigDataFile><configData><class name=\"X\"><object/>"),
+            Some(VendorFormat::HuaweiGExport)
+        );
+        assert_eq!(
+            VendorFormat::sniff(b".domain RNW\n.set bsc B1\n"),
+            Some(VendorFormat::EricssonCnaiV2)
+        );
+        assert_eq!(
+            VendorFormat::sniff(b"<DataFile><ObjectType>X</ObjectType><FieldName>"),
+            Some(VendorFormat::ZteCm)
+        );
     }
 }

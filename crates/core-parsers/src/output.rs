@@ -183,6 +183,18 @@ pub struct OutputConfig {
     pub overwrite: bool,
     /// Snapshot label used when loading into DuckDB (e.g. `2026-12-01`).
     pub snapshot_tag: Option<String>,
+    /// Split Huawei-style switch values (`FLAG1-1&FLAG2-0`) into one column
+    /// per switch (`PARAM_FLAG1`, `PARAM_FLAG2`).
+    #[serde(default)]
+    pub separate_switches: bool,
+    /// Emit per-file metadata columns (`FILENAME`, `DATETIME` and vendor
+    /// header fields such as `BSCID` or `NE_VERSION`).
+    #[serde(default = "default_true")]
+    pub include_meta_columns: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for OutputConfig {
@@ -207,12 +219,14 @@ impl Default for OutputConfig {
             file_suffix: String::new(),
             overwrite: true,
             snapshot_tag: None,
+            separate_switches: false,
+            include_meta_columns: true,
         }
     }
 }
 
 /// Matches `value` against an exact name or a glob pattern (case-insensitive).
-fn matches_pattern(pattern: &str, value: &str) -> bool {
+pub(crate) fn matches_pattern(pattern: &str, value: &str) -> bool {
     if pattern.eq_ignore_ascii_case(value) {
         return true;
     }
@@ -484,6 +498,8 @@ mod tests {
         assert_eq!(cfg.delimiter, ';');
         assert_eq!(cfg.format, OutputFormat::Csv);
         assert!(cfg.overwrite);
+        assert!(cfg.include_meta_columns);
+        assert!(!cfg.separate_switches);
     }
 
     #[test]
