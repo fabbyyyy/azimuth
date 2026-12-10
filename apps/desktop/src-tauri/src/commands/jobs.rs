@@ -1,132 +1,22 @@
-//! Tauri commands exposed to the frontend.
+//! Background jobs: listing, cancellation and the engine self-test.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use azimuth_engine::duckdb::Connection;
 use azimuth_engine::schema::INTERNAL_TABLES;
-use azimuth_engine::{
-    EngineError, JobInfo, ProgressUpdate, ProjectInfo, RecentProject, SavedOutputPreset,
-    WorkspaceManager,
-};
-use azimuth_parsers::{DataDomain, OutputConfig, VendorFormat};
-use serde::Serialize;
+use azimuth_engine::{JobInfo, ProgressUpdate, WorkspaceManager};
 use serde_json::json;
 use tauri::State;
 
-use crate::error::{CommandError, CommandResult};
+use super::blocking;
+use crate::error::CommandResult;
 use crate::state::AppState;
 
 /// Max log lines returned per historical job in `list_jobs`.
 const HISTORY_LOG_LINES: usize = 200;
 /// Max persisted jobs merged into `list_jobs`.
 const HISTORY_LIMIT: usize = 100;
-
-/// Run blocking engine work off the async runtime threads.
-async fn blocking<T, F>(f: F) -> CommandResult<T>
-where
-    F: FnOnce() -> Result<T, EngineError> + Send + 'static,
-    T: Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| CommandError::Task(e.to_string()))?
-        .map_err(CommandError::from)
-}
-
-#[derive(Debug, Serialize)]
-pub struct VendorFormatInfo {
-    id: &'static str,
-    label: &'static str,
-    vendor: Option<&'static str>,
-    domain: Option<DataDomain>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct AppInfo {
-    name: &'static str,
-    version: &'static str,
-    engine_version: &'static str,
-    parsers_version: &'static str,
-    tauri_version: &'static str,
-    os: &'static str,
-    arch: &'static str,
-    config_dir: PathBuf,
-    vendor_formats: Vec<VendorFormatInfo>,
-}
-
-#[tauri::command]
-pub fn get_app_info(state: State<'_, AppState>) -> AppInfo {
-    AppInfo {
-        name: "Azimuth",
-        version: env!("CARGO_PKG_VERSION"),
-        engine_version: azimuth_engine::VERSION,
-        parsers_version: azimuth_parsers::VERSION,
-        tauri_version: tauri::VERSION,
-        os: std::env::consts::OS,
-        arch: std::env::consts::ARCH,
-        config_dir: state.workspace.config_dir().to_path_buf(),
-        vendor_formats: VendorFormat::ALL
-            .iter()
-            .map(|f| VendorFormatInfo {
-                id: f.id(),
-                label: f.label(),
-                vendor: f.vendor(),
-                domain: f.domain(),
-            })
-            .collect(),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Projects
-// ---------------------------------------------------------------------------
-
-#[tauri::command]
-pub fn list_projects(state: State<'_, AppState>) -> Vec<RecentProject> {
-    state.workspace.list_recent_projects()
-}
-
-#[tauri::command]
-pub fn get_active_project(state: State<'_, AppState>) -> Option<ProjectInfo> {
-    state.workspace.get_active_project()
-}
-
-#[tauri::command]
-pub async fn create_project(
-    state: State<'_, AppState>,
-    path: String,
-    name: Option<String>,
-) -> CommandResult<ProjectInfo> {
-    let ws = state.workspace.clone();
-    blocking(move || ws.create_project(PathBuf::from(path), name.as_deref())).await
-}
-
-#[tauri::command]
-pub async fn open_project(state: State<'_, AppState>, path: String) -> CommandResult<ProjectInfo> {
-    let ws = state.workspace.clone();
-    blocking(move || ws.open_project(PathBuf::from(path))).await
-}
-
-#[tauri::command]
-pub async fn close_project(state: State<'_, AppState>) -> CommandResult<()> {
-    let ws = state.workspace.clone();
-    blocking(move || ws.close_project()).await
-}
-
-#[tauri::command]
-pub fn remove_recent_project(
-    state: State<'_, AppState>,
-    path: String,
-) -> CommandResult<Vec<RecentProject>> {
-    state.workspace.remove_recent_project(PathBuf::from(path))?;
-    Ok(state.workspace.list_recent_projects())
-}
-
-// ---------------------------------------------------------------------------
-// Jobs
-// ---------------------------------------------------------------------------
 
 /// Live jobs from memory plus recent history persisted in the active project.
 #[tauri::command]
@@ -158,6 +48,12 @@ pub async fn list_jobs(state: State<'_, AppState>) -> CommandResult<Vec<JobInfo>
     );
     jobs.sort_by_key(|j| std::cmp::Reverse(j.created_at));
     Ok(jobs)
+}
+
+/// One live job (full logs, result and metadata).
+#[tauri::command]
+pub fn get_job(state: State<'_, AppState>, id: String) -> CommandResult<JobInfo> {
+    Ok(state.jobs.get_job(&id)?)
 }
 
 #[tauri::command]
@@ -257,30 +153,4 @@ pub fn start_self_test_job(state: State<'_, AppState>, rows: Option<u64>) -> Com
         },
     )?;
     Ok(handle.id)
-}
-
-// ---------------------------------------------------------------------------
-// Output presets
-// ---------------------------------------------------------------------------
-
-#[tauri::command]
-pub fn list_output_presets(state: State<'_, AppState>) -> Vec<SavedOutputPreset> {
-    state.workspace.list_output_presets()
-}
-
-#[tauri::command]
-pub fn save_output_preset(
-    state: State<'_, AppState>,
-    name: String,
-    description: Option<String>,
-    config: OutputConfig,
-) -> CommandResult<SavedOutputPreset> {
-    Ok(state
-        .workspace
-        .save_output_preset(&name, description.as_deref(), config)?)
-}
-
-#[tauri::command]
-pub fn delete_output_preset(state: State<'_, AppState>, id: String) -> CommandResult<()> {
-    Ok(state.workspace.delete_output_preset(&id)?)
 }
