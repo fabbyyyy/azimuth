@@ -21,6 +21,11 @@ tracing = { workspace = true }
 dirs = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 calamine = { workspace = true }
+csv = { workspace = true }
+zip = { workspace = true }
+regex = { workspace = true }
+glob = { workspace = true }
+walkdir = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
