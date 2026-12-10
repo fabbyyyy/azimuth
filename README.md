@@ -64,6 +64,21 @@ azimuth/
 - **UI:** React, TypeScript, Vite, Tailwind CSS, TanStack Table & Virtual, CodeMirror 6, Apache ECharts, MapLibre GL + Deck.gl
 - **Local-first by design:** No accounts, no telemetry, no external database server, and no cloud uploads required.
 
+## Development
+
+Prerequisites: Rust (stable), Node.js 20+, and pnpm. The first build compiles the bundled DuckDB C++ sources, which takes a few minutes.
+
+```bash
+# Rust workspace
+cargo test --workspace            # parsers contract, engine (DuckDB workspace + jobs), CLI
+cargo run -p azimuth-cli -- --help
+
+# Desktop app (Tauri v2 + React)
+pnpm --dir apps/desktop install
+pnpm --dir apps/desktop tauri dev   # launches the desktop app
+pnpm --dir apps/desktop typecheck
+```
+
 ## Contributing
 
 Contributions are welcome—especially vendor format documentation, synthetic test fixtures, bug reports, and workflow feedback.

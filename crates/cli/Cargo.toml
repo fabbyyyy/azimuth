@@ -1,0 +1,22 @@
+[package]
+name = "azimuth-cli"
+description = "Command-line interface for Azimuth: parse, inspect, convert and query telecom CM/PM dumps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "azimuth"
+path = "src/main.rs"
+
+[dependencies]
+azimuth-parsers = { workspace = true }
+azimuth-engine = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

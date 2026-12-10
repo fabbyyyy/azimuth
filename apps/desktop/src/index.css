@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens: neutral surfaces, indigo accent, cyan for live activity. */
+:root {
+  --bg: #f7f7f8;
+  --panel: #ffffff;
+  --elevated: #ffffff;
+  --subtle: #f1f1f3;
+  --hover: #ececef;
+  --line: #e4e4e8;
+  --line-strong: #d4d4da;
+  --fg: #18181b;
+  --muted: #6b6b76;
+  --faint: #9a9aa4;
+  --accent: #4f46e5;
+  --accent-fg: #ffffff;
+  --accent-soft: #eef0ff;
+  --live: #0891b2;
+  --ok: #15803d;
+  --warn: #b45309;
+  --danger: #dc2626;
+  --shadow: 0 1px 2px rgb(16 16 20 / 0.04), 0 8px 24px -8px rgb(16 16 20 / 0.12);
+  --overlay: rgb(16 16 20 / 0.28);
+}
+
+.dark {
+  --bg: #0b0b0d;
+  --panel: #111114;
+  --elevated: #17171b;
+  --subtle: #15151a;
+  --hover: #1d1d23;
+  --line: #232329;
+  --line-strong: #2f2f37;
+  --fg: #ececef;
+  --muted: #8d8d98;
+  --faint: #5d5d67;
+  --accent: #7c7ff5;
+  --accent-fg: #0b0b0d;
+  --accent-soft: #1d1d3a;
+  --live: #22d3ee;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --overlay: rgb(0 0 0 / 0.55);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-elevated: var(--elevated);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-live: var(--live);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --shadow-pop: var(--shadow);
+  --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-bg font-sans text-[13px] text-fg antialiased;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "cv11", "ss01";
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  input,
+  textarea,
+  .selectable {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 30%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+@keyframes indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@utility animate-pop-in {
+  animation: pop-in 140ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@utility animate-fade-in {
+  animation: fade-in 120ms ease-out;
+}
+@utility animate-indeterminate {
+  animation: indeterminate 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "azimuth-parsers"
+description = "Streaming telecom CM/PM parsers and the shared parsing contract for Azimuth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+glob = { workspace = true }
+regex = { workspace = true }
+walkdir = { workspace = true }
+rayon = { workspace = true }
+quick-xml = { workspace = true }
+csv = { workspace = true }
+flate2 = { workspace = true }
+zip = { workspace = true }
+sevenz-rust2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Some dependencies (archive/XML/XLSX stacks) are declared ahead of the Phase 1
+# parsers and exporters that consume them, so the lockfile is ready. Remove this
+# once every dependency is used.
+[lints.cargo]
+unused_dependencies = "allow"

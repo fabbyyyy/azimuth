@@ -1,0 +1,32 @@
+[package]
+name = "azimuth-engine"
+description = "Embedded DuckDB workspace, background job runner and analytics engine for Azimuth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+azimuth-parsers = { workspace = true }
+duckdb = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+tracing = { workspace = true }
+dirs = { workspace = true }
+rust_xlsxwriter = { workspace = true }
+calamine = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Some dependencies (archive/XML/XLSX stacks) are declared ahead of the Phase 1
+# parsers and exporters that consume them, so the lockfile is ready. Remove this
+# once every dependency is used.
+[lints.cargo]
+unused_dependencies = "allow"
