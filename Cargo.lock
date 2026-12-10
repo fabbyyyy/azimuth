@@ -396,8 +396,13 @@ dependencies = [
  "anyhow",
  "azimuth-engine",
  "azimuth-parsers",
+ "calamine",
+ "chrono",
  "clap",
+ "csv",
+ "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
@@ -428,8 +433,10 @@ dependencies = [
  "azimuth-parsers",
  "calamine",
  "chrono",
+ "csv",
  "dirs",
  "duckdb",
+ "regex",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
@@ -438,12 +445,15 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "walkdir 3.1.0",
+ "zip",
 ]
 
 [[package]]
 name = "azimuth-parsers"
 version = "0.1.0"
 dependencies = [
+ "calamine",
  "chrono",
  "csv",
  "flate2",
@@ -451,6 +461,7 @@ dependencies = [
  "quick-xml",
  "rayon",
  "regex",
+ "rust_xlsxwriter",
  "serde",
  "serde_json",
  "sevenz-rust2",
