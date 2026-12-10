@@ -19,6 +19,7 @@
 //! - [`telecomlib`]: parameter library CRUD, import and auto-generation.
 //! - [`baseline`]: baseline audit rule sets and snapshot diff, Excel reports.
 //! - [`gis`]: sector datasets, saved layers and geodesic math.
+//! - [`pipeline`]: end-to-end parse → CSV/XLSX/Parquet/DuckDB in one streaming pass.
 //! - [`utilities`]: KML/KMZ generator and CSV → Excel combiner.
 //! - [`sql_util`]: identifier quoting, value conversion and file helpers.
 
@@ -28,6 +29,7 @@ pub mod explorer;
 pub mod gis;
 pub mod ingest;
 pub mod jobs;
+pub mod pipeline;
 pub mod reports;
 pub mod schema;
 pub mod scripts;
@@ -41,6 +43,10 @@ pub use error::{EngineError, EngineResult};
 pub use jobs::{
     JobContext, JobEvent, JobEventKind, JobHandle, JobInfo, JobManager, JobStatus, LogLevel,
     LogLine, ProgressUpdate,
+};
+pub use pipeline::{
+    detect_inputs_format, inspect_inputs, parse_and_ingest, DuckDbRowSink, DuckDbSinkOptions,
+    LoadedTable, LoadedTables,
 };
 pub use sql_util::{quote_ident, quote_literal, sanitize_table_name, ColumnInfo, ExportSummary};
 pub use workspace::{

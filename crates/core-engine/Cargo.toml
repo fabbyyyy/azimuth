@@ -24,14 +24,8 @@ calamine = { workspace = true }
 csv = { workspace = true }
 zip = { workspace = true }
 regex = { workspace = true }
-glob = { workspace = true }
 walkdir = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 
-# Some dependencies (archive/XML/XLSX stacks) are declared ahead of the Phase 1
-# parsers and exporters that consume them, so the lockfile is ready. Remove this
-# once every dependency is used.
-[lints.cargo]
-unused_dependencies = "allow"
