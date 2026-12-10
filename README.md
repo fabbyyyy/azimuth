@@ -38,9 +38,9 @@ Working with multi-gigabyte RAN dumps usually means juggling slow scripts, Java 
 
 | Vendor | Format | Domain | Status |
 | --- | --- | --- | --- |
-| Ericsson | BulkCM XML | CM | Phase 1 (Up next) |
-| Huawei | CFGMML | CM | Phase 1 (Up next) |
-| Huawei | GExport XML | CM | Phase 1 (Up next) |
+| Ericsson | BulkCM XML | CM | Priority |
+| Huawei | CFGMML | CM | Priority |
+| Huawei | GExport XML | CM | Priority |
 | Nokia | RAML XML | CM | Planned |
 | ZTE | BulkCM / XLS | CM | Planned |
 | Ericsson | CNAIv2 | CM | Planned |
@@ -63,16 +63,6 @@ azimuth/
 - **Core & Desktop:** Rust, Tauri v2, Tokio, `quick-xml`, Rayon, embedded DuckDB, `rust_xlsxwriter`
 - **UI:** React, TypeScript, Vite, Tailwind CSS, TanStack Table & Virtual, CodeMirror 6, Apache ECharts, MapLibre GL + Deck.gl
 - **Local-first by design:** No accounts, no telemetry, no external database server, and no cloud uploads required.
-
-## Roadmap
-
-- [ ] **Phase 0 — Foundation:** Cargo workspace, Tauri v2 desktop shell, embedded DuckDB project storage, and background job runner with live progress and cancellation.
-- [ ] **Phase 1 — Core Parsers & CLI:** Streaming parsers for Ericsson BulkCM, Huawei CFGMML, and Huawei GExport XML, along with the `azimuth` CLI (`parse`, `inspect`, `convert`).
-- [ ] **Phase 2 — Parse & Import + Data Explorer:** Drag-and-drop parsing workflow, fast DuckDB ingestion, and virtualized MO table browser.
-- [ ] **Phase 3 — SQL Studio, Reports & Scripting:** CodeMirror SQL editor, visual query builder, tabular/chart/dashboard reports, and local script runner.
-- [ ] **Phase 4 — Baseline Audit & Parameter Library:** Searchable parameter reference, baseline rule auditing, and snapshot-to-snapshot diffing.
-- [ ] **Phase 5 — GIS & Utilities:** GPU-rendered antenna sector map, native KML/KMZ generator, and multi-CSV to Excel combiner.
-- [ ] **Phase 6 — Extended Vendors & Releases:** Nokia RAML, ZTE, Ericsson CNAIv2, 3GPP PM `measCollec`, large-dump benchmarks, and installers for macOS, Windows, and Linux.
 
 ## Contributing
 
