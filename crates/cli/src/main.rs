@@ -1,10 +1,16 @@
 //! `azimuth` — command-line interface for Azimuth.
 
-use std::path::PathBuf;
+mod audit;
+mod bench;
+mod convert;
+mod parse;
+mod query;
+mod util;
+
 use std::process::ExitCode;
 
-use azimuth_parsers::{OutputFormat, OutputPreset, VendorFormat};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use azimuth_parsers::{OutputPreset, VendorFormat};
+use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -14,11 +20,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     propagate_version = true
 )]
 struct Cli {
-    /// Increase log verbosity (-v, -vv).
-    #[arg(short, long, action = clap::ArgAction::Count, global = true)]
+    /// Increase log verbosity (--verbose, --verbose --verbose).
+    #[arg(long, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
-    /// Emit machine-readable JSON instead of human output where supported.
+    /// Emit machine-readable JSON instead of human output.
     #[arg(long, global = true)]
     json: bool,
 
@@ -28,236 +34,35 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Parse vendor dumps (files, folders or archives) into CSV/Parquet/XLSX/DuckDB.
-    Parse(ParseArgs),
-    /// List MOs, attributes and metadata without writing output.
-    Inspect(InspectArgs),
-    /// Convert between output formats (e.g. CSV folder -> Parquet / DuckDB).
-    Convert(ConvertArgs),
+    /// Parse vendor dumps (files, folders or archives) into CSV/TSV/XLSX/Parquet/DuckDB.
+    Parse(parse::ParseArgs),
+    /// Detect the vendor format and list MOs with row and column counts.
+    Inspect(parse::InspectArgs),
+    /// File conversions: CSV → XLSX, sectors → KML/KMZ, table → Parquet.
+    Convert(convert::ConvertArgs),
     /// Run SQL against a project `.duckdb` database.
-    Query(QueryArgs),
-    /// Audit a project against a baseline rule set.
-    Audit(AuditArgs),
-    /// Benchmark parser throughput on sample inputs.
-    Bench(BenchArgs),
+    Query(query::QueryArgs),
+    /// Baseline audits and snapshot diffs on a project database.
+    Audit(audit::AuditArgs),
+    /// Benchmark streaming parse throughput on a synthetic multi-site dump.
+    Bench(bench::BenchArgs),
     /// List supported vendor formats and built-in output presets.
     Formats,
     /// Show versions, the app config directory and recent projects.
     Info,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum VendorArg {
-    Auto,
-    EricssonBulkCm,
-    HuaweiCfgMml,
-    HuaweiGExport,
-    NokiaRaml,
-    ZteCm,
-    EricssonCnaiV2,
-    PmMeasCollec,
-}
-
-impl From<VendorArg> for VendorFormat {
-    fn from(v: VendorArg) -> Self {
-        match v {
-            VendorArg::Auto => VendorFormat::Auto,
-            VendorArg::EricssonBulkCm => VendorFormat::EricssonBulkCm,
-            VendorArg::HuaweiCfgMml => VendorFormat::HuaweiCfgMml,
-            VendorArg::HuaweiGExport => VendorFormat::HuaweiGExport,
-            VendorArg::NokiaRaml => VendorFormat::NokiaRaml,
-            VendorArg::ZteCm => VendorFormat::ZteCm,
-            VendorArg::EricssonCnaiV2 => VendorFormat::EricssonCnaiV2,
-            VendorArg::PmMeasCollec => VendorFormat::PmMeasCollec,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum FormatArg {
-    Csv,
-    Tsv,
-    Parquet,
-    Xlsx,
-    Duckdb,
-    CsvDuckdb,
-    ParquetDuckdb,
-}
-
-impl From<FormatArg> for OutputFormat {
-    fn from(f: FormatArg) -> Self {
-        match f {
-            FormatArg::Csv => OutputFormat::Csv,
-            FormatArg::Tsv => OutputFormat::Tsv,
-            FormatArg::Parquet => OutputFormat::Parquet,
-            FormatArg::Xlsx => OutputFormat::Xlsx,
-            FormatArg::Duckdb => OutputFormat::DuckDb,
-            FormatArg::CsvDuckdb => OutputFormat::CsvAndDuckDb,
-            FormatArg::ParquetDuckdb => OutputFormat::ParquetAndDuckDb,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum PresetArg {
-    StandardCsv,
-    ExcelLatamSemicolon,
-    SpaceDelimitedSorted,
-    ParquetAnalytics,
-    DuckdbDirect,
-    ExcelWorkbook,
-}
-
-impl From<PresetArg> for OutputPreset {
-    fn from(p: PresetArg) -> Self {
-        match p {
-            PresetArg::StandardCsv => OutputPreset::StandardCsv,
-            PresetArg::ExcelLatamSemicolon => OutputPreset::ExcelLatamSemicolon,
-            PresetArg::SpaceDelimitedSorted => OutputPreset::SpaceDelimitedSorted,
-            PresetArg::ParquetAnalytics => OutputPreset::ParquetAnalytics,
-            PresetArg::DuckdbDirect => OutputPreset::DuckDbDirect,
-            PresetArg::ExcelWorkbook => OutputPreset::ExcelWorkbook,
-        }
-    }
-}
-
-#[derive(Debug, Args)]
-struct ParseArgs {
-    /// Input files, folders or archives (.zip, .gz, .7z).
-    #[arg(required = true)]
-    inputs: Vec<PathBuf>,
-    /// Output directory for file formats.
-    #[arg(short, long)]
-    output: Option<PathBuf>,
-    /// Vendor format (auto-detected by default).
-    #[arg(long, value_enum, default_value = "auto")]
-    vendor: VendorArg,
-    /// Output format.
-    #[arg(short, long, value_enum)]
-    format: Option<FormatArg>,
-    /// Start from a built-in output preset.
-    #[arg(long, value_enum)]
-    preset: Option<PresetArg>,
-    /// Field delimiter for delimited output.
-    #[arg(short, long)]
-    delimiter: Option<char>,
-    /// Target project database for DuckDB output.
-    #[arg(long)]
-    project: Option<PathBuf>,
-    /// Only include these MOs (exact names or globs, repeatable).
-    #[arg(long = "mo")]
-    include_mos: Vec<String>,
-    /// Exclude these MOs (exact names or globs, repeatable).
-    #[arg(long = "exclude-mo")]
-    exclude_mos: Vec<String>,
-}
-
-#[derive(Debug, Args)]
-struct InspectArgs {
-    #[arg(required = true)]
-    inputs: Vec<PathBuf>,
-    #[arg(long, value_enum, default_value = "auto")]
-    vendor: VendorArg,
-}
-
-#[derive(Debug, Args)]
-struct ConvertArgs {
-    /// Source file or folder.
-    input: PathBuf,
-    /// Destination file, folder or `.duckdb` project.
-    output: PathBuf,
-    #[arg(short, long, value_enum, default_value = "parquet")]
-    format: FormatArg,
-}
-
-#[derive(Debug, Args)]
-struct QueryArgs {
-    /// Project `.duckdb` file.
-    #[arg(short, long)]
-    project: PathBuf,
-    /// SQL to execute.
-    sql: String,
-    /// Write results to a file (format from extension: .csv, .parquet, .xlsx).
-    #[arg(short, long)]
-    output: Option<PathBuf>,
-}
-
-#[derive(Debug, Args)]
-struct AuditArgs {
-    /// Project `.duckdb` file.
-    #[arg(short, long)]
-    project: PathBuf,
-    /// Baseline set name or id.
-    #[arg(short, long)]
-    baseline: String,
-    /// Write the discrepancy report to this `.xlsx` file.
-    #[arg(short, long)]
-    output: Option<PathBuf>,
-}
-
-#[derive(Debug, Args)]
-struct BenchArgs {
-    #[arg(required = true)]
-    inputs: Vec<PathBuf>,
-    #[arg(long, value_enum, default_value = "auto")]
-    vendor: VendorArg,
-    /// Number of iterations.
-    #[arg(short = 'n', long, default_value_t = 3)]
-    iterations: u32,
-}
-
-fn not_yet(command: &str, phase: &str) -> anyhow::Result<()> {
-    anyhow::bail!("`azimuth {command}` is not yet implemented (planned for {phase})")
-}
-
 fn run(cli: Cli) -> anyhow::Result<()> {
+    let json = cli.json;
     match cli.command {
-        Command::Parse(args) => {
-            let mut config = args
-                .preset
-                .map(|p| OutputPreset::from(p).to_config())
-                .unwrap_or_default();
-            if let Some(f) = args.format {
-                config.format = f.into();
-            }
-            if let Some(d) = args.delimiter {
-                config.delimiter = d;
-            }
-            config.include_mos = args.include_mos;
-            config.exclude_mos = args.exclude_mos;
-            config.validate()?;
-            tracing::debug!(
-                inputs = ?args.inputs,
-                output = ?args.output,
-                project = ?args.project,
-                vendor = %VendorFormat::from(args.vendor),
-                "parse requested with config {}",
-                serde_json::to_string(&config)?
-            );
-            not_yet("parse", "Phase 1 (streaming parsers)")
-        }
-        Command::Inspect(args) => {
-            tracing::debug!(inputs = ?args.inputs, vendor = %VendorFormat::from(args.vendor), "inspect requested");
-            not_yet("inspect", "Phase 1 (streaming parsers)")
-        }
-        Command::Convert(args) => {
-            tracing::debug!(?args, format = ?OutputFormat::from(args.format), "convert requested");
-            not_yet("convert", "Phase 1 (output writers)")
-        }
-        Command::Query(args) => {
-            tracing::debug!(?args, "query requested");
-            not_yet("query", "Phase 2 (SQL Studio)")
-        }
-        Command::Audit(args) => {
-            tracing::debug!(?args, "audit requested");
-            not_yet("audit", "Phase 4 (Baseline Audit)")
-        }
-        Command::Bench(args) => {
-            tracing::debug!(?args, vendor = %VendorFormat::from(args.vendor), "bench requested");
-            not_yet("bench", "Phase 1 (streaming parsers)")
-        }
-        Command::Formats => print_formats(cli.json),
-        Command::Info => print_info(cli.json),
+        Command::Parse(args) => parse::run_parse(args, json),
+        Command::Inspect(args) => parse::run_inspect(args, json),
+        Command::Convert(args) => convert::run_convert(args, json),
+        Command::Query(args) => query::run_query(args, json),
+        Command::Audit(args) => audit::run_audit(args, json),
+        Command::Bench(args) => bench::run_bench(args, json),
+        Command::Formats => print_formats(json),
+        Command::Info => print_info(json),
     }
 }
 
@@ -359,9 +164,49 @@ mod tests {
     }
 
     #[test]
-    fn parse_subcommand_is_stubbed() {
-        let cli = Cli::try_parse_from(["azimuth", "parse", "dump.xml", "-d", ";"]).unwrap();
-        let err = run(cli).unwrap_err().to_string();
-        assert!(err.contains("not yet implemented"));
+    fn subcommands_parse() {
+        for argv in [
+            vec![
+                "azimuth",
+                "parse",
+                "a.xml",
+                "-v",
+                "ericsson-bulkcm",
+                "-o",
+                "out",
+            ],
+            vec!["azimuth", "inspect", "a.xml", "-v", "cfgmml", "--json"],
+            vec!["azimuth", "convert", "csv-to-xlsx", "a.csv", "-o", "a.xlsx"],
+            vec![
+                "azimuth",
+                "convert",
+                "kml",
+                "s.csv",
+                "-o",
+                "s.kmz",
+                "--color-by",
+                "band",
+            ],
+            vec![
+                "azimuth",
+                "convert",
+                "to-parquet",
+                "a.csv",
+                "-o",
+                "a.parquet",
+            ],
+            vec![
+                "azimuth", "query", "p.duckdb", "SELECT 1", "--format", "csv",
+            ],
+            vec![
+                "azimuth", "audit", "baseline", "p.duckdb", "--rules", "r.csv",
+            ],
+            vec![
+                "azimuth", "audit", "diff", "p.duckdb", "--left", "a", "--right", "b",
+            ],
+            vec!["azimuth", "bench", "--sites", "5", "--format", "parquet"],
+        ] {
+            Cli::try_parse_from(&argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        }
     }
 }
