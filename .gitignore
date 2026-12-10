@@ -1,0 +1,31 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Rust / Cargo
+/target/
+**/target/
+**/*.rs.bk
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# Local data & databases
+*.duckdb
+*.duckdb.wal
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & temporary artifacts
+*.log
+.playwright-cli/
