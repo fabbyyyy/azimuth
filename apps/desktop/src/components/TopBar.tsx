@@ -39,28 +39,35 @@ export function TopBar({
     <header
       data-tauri-drag-region
       className={cn(
-        "flex h-[52px] shrink-0 items-center gap-2 border-b border-line-subtle bg-sidebar select-none",
-        macInset ? "pl-[96px]" : "pl-3",
+        "flex h-[52px] shrink-0 items-center border-b border-line-subtle bg-sidebar select-none",
         windowControls ? "pr-0" : "pr-3",
       )}
     >
-      <IconButton
-        label={`${sidebarCollapsed ? "Expand" : "Collapse"} sidebar (${modKey}B)`}
-        aria-expanded={!sidebarCollapsed}
-        aria-keyshortcuts={modKey === "⌘" ? "Meta+B" : "Control+B"}
-        onClick={onToggleSidebar}
-        data-plain=""
-        static
-        className="text-muted hover:text-fg"
+      <div
+        data-tauri-drag-region
+        className={cn(
+          "flex w-[212px] shrink-0 items-center gap-2",
+          macInset ? "pl-[96px]" : "pl-3",
+        )}
       >
-        {sidebarCollapsed ? <PanelLeft aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
-      </IconButton>
+        <IconButton
+          label={`${sidebarCollapsed ? "Expand" : "Collapse"} sidebar (${modKey}B)`}
+          aria-expanded={!sidebarCollapsed}
+          aria-keyshortcuts={modKey === "⌘" ? "Meta+B" : "Control+B"}
+          onClick={onToggleSidebar}
+          data-plain=""
+          static
+          className="text-muted hover:text-fg"
+        >
+          {sidebarCollapsed ? <PanelLeft aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
+        </IconButton>
 
-      <span data-tauri-drag-region className="shrink-0 pr-2.5 pl-0.5 text-[13.5px] font-semibold tracking-[-0.015em] text-fg">
-        Azimuth
-      </span>
+        <span data-tauri-drag-region className="shrink-0 pl-0.5 text-[13.5px] font-semibold tracking-[-0.015em] text-fg">
+          Azimuth
+        </span>
+      </div>
 
-      <nav data-tauri-drag-region aria-label="Location" className="flex min-w-0 items-center gap-0.5">
+      <nav data-tauri-drag-region aria-label="Location" className="flex min-w-0 items-center gap-0.5 pl-4">
         <button
           type="button"
           onClick={onOpenProjects}
@@ -120,7 +127,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onToggleJobs}
-          className="flex h-7 shrink-0 items-center gap-2 rounded-full bg-live-soft px-2.5 text-[12px] font-medium text-live transition-colors duration-[120ms] hover:bg-live/15"
+          className="ml-2 flex h-7 shrink-0 items-center gap-2 rounded-full bg-live-soft px-2.5 text-[12px] font-medium text-live transition-colors duration-[120ms] hover:bg-live/15"
           title="Show running jobs"
         >
           <span aria-hidden className="animate-pulse-dot size-1.5 rounded-full bg-live" />
@@ -128,7 +135,11 @@ export function TopBar({
         </button>
       )}
 
-      {windowControls && <WindowControls />}
+      {windowControls && (
+        <div className="ml-2 flex shrink-0 items-center">
+          <WindowControls />
+        </div>
+      )}
     </header>
   );
 }
