@@ -49,6 +49,6 @@ text_size = 13
 icon_size = 112
 
 icon_locations = {
-    app_name: (185, 176),
-    "Applications": (475, 176),
+    app_name: (165, 174),
+    "Applications": (415, 174),
 }
