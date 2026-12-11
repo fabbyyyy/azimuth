@@ -59,7 +59,11 @@
     "copyright": "Copyright Azimuth Contributors. Licensed under Apache-2.0.",
     "license": "Apache-2.0",
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.plist",
+      "files": {
+        "Resources/Assets.car": "icons/Assets.car"
+      }
     },
     "windows": {
       "nsis": {
