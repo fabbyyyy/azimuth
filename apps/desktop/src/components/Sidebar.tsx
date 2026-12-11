@@ -72,7 +72,7 @@ export function Sidebar({ active, collapsed, onSelect, onOpenSettings, settingsO
           </div>
         ))}
       </div>
-      <div className="border-t border-line-subtle p-2">
+      <div className="p-2">
         <button
           type="button"
           onClick={onOpenSettings}

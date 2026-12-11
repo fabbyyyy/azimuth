@@ -56,11 +56,9 @@ export function TopBar({
         {sidebarCollapsed ? <PanelLeft aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
       </IconButton>
 
-      <span data-tauri-drag-region className="shrink-0 pr-1 pl-0.5 text-[13.5px] font-semibold tracking-[-0.015em] text-fg">
+      <span data-tauri-drag-region className="shrink-0 pr-2.5 pl-0.5 text-[13.5px] font-semibold tracking-[-0.015em] text-fg">
         Azimuth
       </span>
-
-      <div data-tauri-drag-region aria-hidden className="mx-1 h-4 w-px bg-line" />
 
       <nav data-tauri-drag-region aria-label="Location" className="flex min-w-0 items-center gap-0.5">
         <button
