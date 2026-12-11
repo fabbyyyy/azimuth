@@ -40,7 +40,7 @@ export function TopBar({
       data-tauri-drag-region
       className={cn(
         "flex h-[52px] shrink-0 items-center gap-2 border-b border-line-subtle bg-sidebar select-none",
-        macInset ? "pl-[86px]" : "pl-3",
+        macInset ? "pl-[96px]" : "pl-3",
         windowControls ? "pr-0" : "pr-3",
       )}
     >
