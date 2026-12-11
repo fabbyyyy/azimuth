@@ -1,12 +1,13 @@
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Columns3,
+  Download,
   FileDown,
   FileSpreadsheet,
-  Filter,
   Plus,
   RefreshCw,
   Search,
@@ -14,12 +15,24 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DataGrid } from "@/components/DataGrid";
 import { ModuleLayout } from "@/components/ModuleShell";
-import { Button } from "@/components/ui/Button";
-import { Badge, Banner, EmptyState, Input, Select, Spinner } from "@/components/ui/controls";
+import { Button, IconButton } from "@/components/ui/Button";
+import {
+  Badge,
+  Banner,
+  EmptyState,
+  Input,
+  Menu,
+  Popover,
+  Select,
+  Spinner,
+  Splitter,
+  useSplitterSize,
+} from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
+import { useDismiss } from "@/hooks/useDismiss";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -44,7 +57,7 @@ const PAGE_SIZES = [100, 250, 500, 1000];
 
 export function ExplorerView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.explorer} requireProject projectWhat="the Data Explorer">
+    <ModuleLayout module={MODULE_BY_ID.explorer} compact requireProject projectWhat="the Data Explorer">
       <Explorer />
     </ModuleLayout>
   );
@@ -56,6 +69,7 @@ function Explorer() {
   const [tables, setTables] = useState<TableSummary[] | null>(null);
   const [tableQuery, setTableQuery] = useState("");
   const [active, setActive] = usePersistentState<string | null>("azimuth.explorer.table", null);
+  const [sidebarW, setSidebarW] = useSplitterSize("azimuth.explorer.sidebarW", 250, 180, 420);
 
   const loadTables = useCallback(async () => {
     const r = await listAction.run("tables", () => api.listTables());
@@ -81,52 +95,76 @@ function Explorer() {
   return (
     <div className="flex h-full min-h-0">
       {/* Table list */}
-      <aside className="flex w-[260px] shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex items-center gap-1.5 border-b border-line p-2">
-          <div className="relative flex-1">
-            <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-            <Input value={tableQuery} onChange={(e) => setTableQuery(e.target.value)} placeholder="Find table" className="w-full pl-8" />
+      <aside style={{ width: sidebarW }} className="flex shrink-0 flex-col bg-panel">
+        <div className="flex items-center gap-1 border-b border-line-subtle p-2">
+          <div className="relative min-w-0 flex-1">
+            <Search aria-hidden className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+            <Input
+              value={tableQuery}
+              onChange={(e) => setTableQuery(e.target.value)}
+              placeholder="Find table"
+              aria-label="Find table"
+              className="w-full pl-8"
+            />
           </div>
-          <Button size="icon" variant="ghost" onClick={() => void loadTables()} title="Refresh tables" aria-label="Refresh tables">
+          <IconButton label="Refresh tables" onClick={() => void loadTables()}>
             {listAction.isBusy() ? <Spinner /> : <RefreshCw className="size-3.5" />}
-          </Button>
+          </IconButton>
         </div>
         {listAction.error && <Banner className="m-2">{listAction.error}</Banner>}
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-          {filtered.map((t) => (
-            <button
-              key={t.name}
-              type="button"
-              onClick={() => setActive(t.name)}
-              className={cn(
-                "flex w-full flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left",
-                active === t.name ? "bg-hover" : "hover:bg-hover/60",
-              )}
-            >
-              <span className="flex w-full items-center gap-2">
-                <Table2 className={cn("size-3.5 shrink-0", active === t.name ? "text-accent" : "text-faint")} />
-                <span className="truncate font-mono text-[12px] font-medium">{t.name}</span>
-                <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{formatNumber(t.row_count)}</span>
-              </span>
-              {(t.snapshot_tag || t.vendor || t.table_type === "view") && (
-                <span className="flex gap-1 pl-5">
-                  {t.snapshot_tag && <Badge tone="accent">{t.snapshot_tag}</Badge>}
-                  {t.vendor && <Badge>{t.vendor}</Badge>}
-                  {t.table_type === "view" && <Badge tone="live">{t.table_type.toLowerCase()}</Badge>}
+        <nav aria-label="Tables" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+          {filtered.map((t) => {
+            const isActive = active === t.name;
+            const hasBadges = !!(t.snapshot_tag || t.vendor || t.table_type === "view");
+            return (
+              <button
+                key={t.name}
+                type="button"
+                aria-current={isActive ? "true" : undefined}
+                onClick={() => setActive(t.name)}
+                title={t.name}
+                className={cn(
+                  "flex w-full flex-col gap-1 rounded-md px-2.5 py-1.5 text-left transition-colors duration-[120ms]",
+                  isActive ? "bg-active" : "hover:bg-hover",
+                )}
+              >
+                <span className="flex w-full min-w-0 items-center gap-2">
+                  <Table2 aria-hidden className={cn("size-3.5 shrink-0", isActive ? "text-accent" : "text-faint")} />
+                  <span className={cn("min-w-0 truncate font-mono text-[12px]", isActive ? "font-semibold text-fg" : "font-medium")}>
+                    {t.name}
+                  </span>
+                  <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{formatNumber(t.row_count)}</span>
                 </span>
-              )}
-            </button>
-          ))}
+                {hasBadges && (
+                  <span className="flex min-w-0 gap-1 overflow-hidden pl-5">
+                    {t.snapshot_tag && (
+                      <Badge tone="accent" className="min-w-0 shrink truncate" title={`Snapshot ${t.snapshot_tag}`}>
+                        <span className="truncate">{t.snapshot_tag}</span>
+                      </Badge>
+                    )}
+                    {t.vendor && (
+                      <Badge className="min-w-0 shrink" title={t.vendor}>
+                        <span className="truncate">{t.vendor}</span>
+                      </Badge>
+                    )}
+                    {t.table_type === "view" && <Badge tone="live">view</Badge>}
+                  </span>
+                )}
+              </button>
+            );
+          })}
           {tables && filtered.length === 0 && (
             <div className="px-3 py-6 text-center text-[12px] text-faint">
               {tables.length === 0 ? "No tables yet. Parse or import data first." : "No tables match."}
             </div>
           )}
-        </div>
-        <div className="border-t border-line px-3 py-2 text-[11px] text-faint">
+        </nav>
+        <div className="truncate border-t border-line-subtle px-3 py-2 text-[11px] text-faint tabular-nums">
           {tables ? `${tables.length} tables · ${formatNumber(tables.reduce((a, t) => a + t.row_count, 0))} rows` : "Loading…"}
         </div>
       </aside>
+
+      <Splitter orientation="vertical" value={sidebarW} onChange={setSidebarW} min={180} max={420} aria-label="Resize table list" />
 
       {/* Grid */}
       <div className="flex min-w-0 flex-1 flex-col">
@@ -167,7 +205,8 @@ function TablePane({ table, summary }: { table: string; summary: TableSummary | 
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const debouncedRef = useRef("");
   const [adding, setAdding] = useState(false);
-  const schemaRef = useRef<HTMLDivElement>(null);
+  const schemaRef = useDismiss<HTMLDivElement>(showSchema, () => setShowSchema(false));
+  const schemaId = useId();
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -207,15 +246,6 @@ function TablePane({ table, summary }: { table: string; summary: TableSummary | 
     };
   }, [request, action.run]);
 
-  useEffect(() => {
-    if (!showSchema) return;
-    const onDown = (e: MouseEvent) => {
-      if (!schemaRef.current?.contains(e.target as Node)) setShowSchema(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [showSchema]);
-
   const updateFilters = (fn: (fs: ColumnFilter[]) => ColumnFilter[]) => {
     setFilters(fn);
     setOffset(0);
@@ -246,80 +276,111 @@ function TablePane({ table, summary }: { table: string; summary: TableSummary | 
 
   return (
     <>
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-        <h2 className="selectable font-mono text-[13px] font-semibold">{table}</h2>
+      {/* Toolbar: identity, schema, filters · search, SQL, export */}
+      <div role="toolbar" aria-label="Table tools" className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line-subtle bg-surface px-4 py-1.5">
+        <h2 className="selectable min-w-0 truncate font-mono text-[13px] font-semibold" title={table}>
+          {table}
+        </h2>
         {summary?.snapshot_tag && <Badge tone="accent">{summary.snapshot_tag}</Badge>}
         <div className="relative" ref={schemaRef}>
-          <Button size="sm" variant="ghost" onClick={() => setShowSchema((s) => !s)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            static
+            aria-haspopup="dialog"
+            aria-expanded={showSchema}
+            aria-controls={showSchema ? schemaId : undefined}
+            onClick={() => setShowSchema((s) => !s)}
+          >
             <Columns3 className="size-3.5" /> {schema.length} columns
+            <ChevronDown aria-hidden className="size-3 text-faint" />
           </Button>
-          {showSchema && (
-            <div className="animate-pop-in absolute top-8 left-0 z-30 max-h-[380px] w-[340px] overflow-y-auto rounded-lg border border-line bg-elevated p-1 shadow-pop">
-              {schema.map((c) => (
-                <div key={c.name} className="flex items-center gap-2 rounded px-2 py-1 text-[12px] hover:bg-hover">
-                  <span className="w-6 text-right text-[10.5px] text-faint tabular-nums">{c.ordinal}</span>
-                  <span className="selectable truncate font-mono">{c.name}</span>
-                  <span className="ml-auto shrink-0 font-mono text-[10.5px] text-muted">{c.data_type}</span>
-                  {!c.nullable && <Badge>NOT NULL</Badge>}
-                </div>
-              ))}
-            </div>
-          )}
+          <Popover open={showSchema} id={schemaId} role="dialog" className="max-h-[380px] w-[340px] overflow-y-auto">
+            <div className="px-2 pt-1 pb-1.5 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">Schema</div>
+            {schema.map((c) => (
+              <div key={c.name} className="flex h-7 items-center gap-2 rounded-[var(--radius-chip)] px-2 text-[12px] hover:bg-hover">
+                <span className="w-6 shrink-0 text-right text-[10.5px] text-faint tabular-nums">{c.ordinal}</span>
+                <span className="selectable min-w-0 truncate font-mono">{c.name}</span>
+                <span className="ml-auto shrink-0 font-mono text-[10.5px] text-muted">{c.data_type}</span>
+                {!c.nullable && <Badge>NOT NULL</Badge>}
+              </div>
+            ))}
+          </Popover>
         </div>
-        <div className="relative ml-auto w-64">
-          <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search all columns" className="w-full pl-8" />
-        </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => app.navigate("sql", { kind: "sql", sql: `SELECT *\nFROM ${quoteIdent(table)}\nLIMIT 100;`, title: table })}
-          title="Open in SQL Studio"
-        >
-          <SquareTerminal className="size-3.5" /> SQL
-        </Button>
-        <Button size="sm" onClick={() => void exportAs("csv")} disabled={exportAction.isBusy()}>
-          {exportAction.isBusy("csv") ? <Spinner /> : <FileDown className="size-3.5" />} CSV
-        </Button>
-        <Button size="sm" onClick={() => void exportAs("xlsx")} disabled={exportAction.isBusy()}>
-          {exportAction.isBusy("xlsx") ? <Spinner /> : <FileSpreadsheet className="size-3.5" />} Excel
-        </Button>
-      </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-4 py-1.5">
-        <Filter className="size-3.5 text-faint" />
+        <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+
         {filters.map((f, i) => (
-          <span key={i} className="inline-flex h-6 items-center gap-1 rounded-full border border-accent/30 bg-accent-soft pr-1 pl-2.5 text-[11.5px]">
-            <span className="font-mono">{f.column}</span>
-            <span className="text-muted">{opLabel(f.op)}</span>
-            {f.value != null && <span className="font-mono font-medium">“{f.value}”</span>}
+          <span
+            key={i}
+            className="inline-flex h-6 max-w-[260px] items-center gap-1 rounded-full border border-accent/30 bg-accent-soft pr-0.5 pl-2.5 text-[11.5px]"
+          >
+            <span className="truncate font-mono">{f.column}</span>
+            <span className="shrink-0 text-muted">{opLabel(f.op)}</span>
+            {f.value != null && <span className="truncate font-mono font-medium">“{f.value}”</span>}
             <button
               type="button"
               onClick={() => updateFilters((fs) => fs.filter((_, j) => j !== i))}
-              className="flex size-4 items-center justify-center rounded-full hover:bg-hover"
-              aria-label="Remove filter"
+              className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-fg"
+              aria-label={`Remove filter on ${f.column}`}
             >
               <X className="size-3" />
             </button>
           </span>
         ))}
         {adding ? (
-          <AddFilter columns={schema} onAdd={(f) => {
+          <AddFilter
+            columns={schema}
+            onAdd={(f) => {
               updateFilters((fs) => [...fs, f]);
               setAdding(false);
-            }} onCancel={() => setAdding(false)} />
+            }}
+            onCancel={() => setAdding(false)}
+          />
         ) : (
           <Button size="sm" variant="ghost" onClick={() => setAdding(true)} disabled={schema.length === 0}>
-            <Plus className="size-3.5" /> Add column filter
+            <Plus className="size-3.5" /> Filter
           </Button>
         )}
         {filters.length > 0 && !adding && (
-          <Button size="sm" variant="ghost" onClick={() => updateFilters(() => [])}>
-            Clear all
+          <Button size="sm" variant="ghost" className="text-muted" onClick={() => updateFilters(() => [])}>
+            Clear
           </Button>
         )}
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <div className="relative w-56">
+            <Search aria-hidden className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search all columns"
+              aria-label="Search all columns"
+              className="h-7 w-full pl-8"
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => app.navigate("sql", { kind: "sql", sql: `SELECT *\nFROM ${quoteIdent(table)}\nLIMIT 100;`, title: table })}
+            title="Open in SQL Studio"
+          >
+            <SquareTerminal className="size-3.5" /> SQL
+          </Button>
+          <Menu
+            align="end"
+            trigger={(p) => (
+              <Button size="sm" {...p} disabled={exportAction.isBusy()}>
+                {exportAction.isBusy() ? <Spinner /> : <Download className="size-3.5" />} Export
+                <ChevronDown aria-hidden className="size-3 text-faint" />
+              </Button>
+            )}
+            items={[
+              { label: "Export CSV…", icon: FileDown, onSelect: () => void exportAs("csv") },
+              { label: "Export Excel…", icon: FileSpreadsheet, onSelect: () => void exportAs("xlsx") },
+            ]}
+          />
+        </div>
       </div>
 
       {action.error && <Banner className="mx-4 mt-2" onClose={() => action.setError(null)}>{action.error}</Banner>}
@@ -343,20 +404,25 @@ function TablePane({ table, summary }: { table: string; summary: TableSummary | 
       </div>
 
       {/* Pagination */}
-      <div className="flex items-center gap-3 border-t border-line bg-panel px-4 py-1.5 text-[12px] text-muted">
-        <span>
+      <div className="flex items-center gap-3 border-t border-line-subtle bg-panel px-4 py-1.5 text-[12px] text-muted">
+        <span
+          className="tabular-nums"
+          title={page ? `Query took ${page.duration_ms} ms` : undefined}
+          aria-live="polite"
+        >
           {page ? (
             <>
-              <b className="text-fg">{formatNumber(filtered === 0 ? 0 : page.offset + 1)}</b>–
-              <b className="text-fg">{formatNumber(Math.min(page.offset + page.rows.length, filtered))}</b> of{" "}
-              <b className="text-fg">{formatNumber(filtered)}</b>
-              {filtered !== page.total_rows && <> (filtered from {formatNumber(page.total_rows)})</>}
+              <span className="font-medium text-fg">
+                {formatNumber(filtered === 0 ? 0 : page.offset + 1)}–{formatNumber(Math.min(page.offset + page.rows.length, filtered))}
+              </span>{" "}
+              of <span className="font-medium text-fg">{formatNumber(filtered)}</span>
+              {filtered !== page.total_rows && <span className="text-faint"> · filtered from {formatNumber(page.total_rows)}</span>}
             </>
           ) : (
             "—"
           )}
         </span>
-        {page && <span className="text-faint">{page.duration_ms} ms</span>}
+        {page && <span className="text-[11px] text-faint tabular-nums">{page.duration_ms} ms</span>}
         <div className="ml-auto flex items-center gap-1">
           <Select value={limit} onChange={(e) => {
               setLimit(Number(e.target.value));
@@ -397,6 +463,12 @@ function AddFilter({ columns, onAdd, onCancel }: { columns: ColumnInfo[]; onAdd:
   return (
     <form
       className="flex items-center gap-1"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (!column || (needsValue && value === "")) return;

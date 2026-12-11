@@ -1,11 +1,12 @@
 import {
-  ChevronDown,
   ChevronRight,
+  Columns3,
   Database,
   Eye,
   FileInput,
   FilePlus2,
   FileSpreadsheet,
+  FileText,
   FolderPlus,
   Layers,
   Play,
@@ -13,32 +14,44 @@ import {
   Save,
   ScanSearch,
   Search,
+  Sheet,
   Sparkles,
   Table2,
   Trash2,
+  TriangleAlert,
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ModuleLayout } from "@/components/ModuleShell";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import {
   Badge,
   Banner,
+  Checkbox,
   ConfirmButton,
+  DataTable,
   EmptyState,
   Field,
   Input,
   ListInput,
   Panel,
   PathInput,
+  Popover,
+  RadioCards,
+  RowActions,
+  SectionLabel,
   Segmented,
   Select,
   Spinner,
+  Stat,
+  Switch,
   Tabs,
-  Toggle,
+  type RadioCardOption,
 } from "@/components/ui/controls";
+import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAction } from "@/hooks/useAction";
+import { useDismiss } from "@/hooks/useDismiss";
 import { fetchIfTerminal, useJobWatcher } from "@/hooks/useJobWatcher";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
@@ -57,6 +70,7 @@ import {
   type ImportSummary,
   type InspectReport,
   type JobInfo,
+  type JobStatus,
   type LineEnding,
   type OutputConfig,
   type OutputFormat,
@@ -90,15 +104,23 @@ const VENDOR_OPTIONS: { value: VendorFormat; label: string }[] = [
   { value: "pm_meas_collec", label: "3GPP measCollec XML" },
 ];
 
-const FORMAT_OPTIONS: { value: OutputFormat; label: string; hint: string }[] = [
-  { value: "csv", label: "CSV", hint: "One delimited file per MO" },
-  { value: "tsv", label: "TSV", hint: "Tab-separated, one file per MO" },
-  { value: "parquet", label: "Parquet", hint: "Columnar files for analytics" },
-  { value: "xlsx", label: "Excel", hint: "One workbook, a sheet per MO" },
-  { value: "duck_db", label: "DuckDB", hint: "Load into the project database" },
-  { value: "csv_and_duck_db", label: "CSV + DuckDB", hint: "Files and project tables" },
-  { value: "parquet_and_duck_db", label: "Parquet + DuckDB", hint: "Files and project tables" },
+const FILE_FORMATS: RadioCardOption<OutputFormat>[] = [
+  { value: "csv", label: "CSV", description: "One delimited file per MO", icon: FileText },
+  { value: "tsv", label: "TSV", description: "Tab-separated, one file per MO", icon: FileText },
+  { value: "parquet", label: "Parquet", description: "Columnar files for analytics", icon: Columns3 },
+  { value: "xlsx", label: "Excel", description: "One workbook, a sheet per MO", icon: Sheet },
 ];
+
+const DB_FORMATS: RadioCardOption<OutputFormat>[] = [
+  { value: "duck_db", label: "DuckDB", description: "Tables only", icon: Database },
+  { value: "csv_and_duck_db", label: "CSV + DuckDB", description: "Files and tables", icon: Database },
+  { value: "parquet_and_duck_db", label: "Parquet + DuckDB", description: "Files and tables", icon: Database },
+];
+
+const FORMAT_LABEL = Object.fromEntries([...FILE_FORMATS, ...DB_FORMATS].map((f) => [f.value, f.label])) as Record<
+  OutputFormat,
+  string
+>;
 
 const DELIMS: { value: string; label: string }[] = [
   { value: ",", label: "," },
@@ -107,6 +129,45 @@ const DELIMS: { value: string; label: string }[] = [
   { value: "|", label: "|" },
   { value: " ", label: "Space" },
 ];
+
+/** Advanced output fields, diffed against the defaults to surface hidden changes. */
+const ADVANCED_FIELDS: Partial<Record<keyof OutputConfig, string>> = {
+  file_prefix: "File prefix",
+  file_suffix: "File suffix",
+  null_value: "Null value",
+  list_separator: "List separator",
+  overwrite: "Overwrite existing",
+  include_meta_columns: "Meta columns",
+  separate_switches: "Separate switches",
+  include_mos: "Include MOs",
+  exclude_mos: "Exclude MOs",
+  include_columns: "Include columns",
+  exclude_columns: "Exclude columns",
+  max_rows_per_mo: "Max rows per MO",
+};
+
+/** Fields that drop data from the output; flagged with a warning tone. */
+const FILTER_FIELDS = new Set<keyof OutputConfig>([
+  "include_mos",
+  "exclude_mos",
+  "include_columns",
+  "exclude_columns",
+  "max_rows_per_mo",
+]);
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Client-side approximation of the column casing applied by the parser, for the preview. */
+function applyCasing(name: string, casing: ColumnCasing) {
+  if (casing === "lowercase") return name.toLowerCase();
+  if (casing === "snake_case")
+    return name
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .replace(/[\s-]+/g, "_")
+      .toLowerCase();
+  return name;
+}
 
 /** Exactly one Unicode code point (Rust `char`). */
 const isSingleChar = (s: string | null | undefined): s is string => typeof s === "string" && [...s].length === 1;
@@ -134,12 +195,34 @@ function normalizeOutputConfig(cfg: OutputConfig): OutputConfig {
 /** Last code point of an input value (UTF-16 `.slice(-1)` would split surrogate pairs). */
 const lastCodePoint = (v: string) => [...v].at(-1) ?? "";
 
+const JOB_STATUSES: JobStatus[] = ["pending", "running", "completed", "failed", "cancelled"];
+const asJobStatus = (s: string | undefined): JobStatus =>
+  JOB_STATUSES.includes(s as JobStatus) ? (s as JobStatus) : "running";
+
 // ============================================================================
 
 export function ParseView() {
   const [tab, setTab] = usePersistentState<Tab>("azimuth.parse.tab", "dumps");
   const [datasetCount, setDatasetCount] = useState<number | null>(null);
   const app = useApp();
+
+  // Load the dataset count up front so the tab badge is accurate before the
+  // Datasets tab is ever opened.
+  const countTicket = useRef(0);
+  const refreshCount = useCallback(() => {
+    const ticket = ++countTicket.current;
+    if (!inTauri() || !app.project) {
+      setDatasetCount(null);
+      return;
+    }
+    api
+      .listDatasets()
+      .then((r) => ticket === countTicket.current && setDatasetCount(r.length))
+      .catch(() => ticket === countTicket.current && setDatasetCount(null));
+  }, [app.project]);
+  useEffect(() => {
+    refreshCount();
+  }, [refreshCount]);
 
   return (
     <ModuleLayout
@@ -157,8 +240,8 @@ export function ParseView() {
       }
     >
       <div className="h-full overflow-y-auto">
-        {tab === "dumps" && <ParseDumps onDatasetsChanged={() => setDatasetCount(null)} />}
-        {tab === "import" && <DirectImport />}
+        {tab === "dumps" && <ParseDumps onDatasetsChanged={refreshCount} />}
+        {tab === "import" && <DirectImport onDatasetsChanged={refreshCount} />}
         {tab === "datasets" && <DatasetsTab onCount={setDatasetCount} />}
       </div>
     </ModuleLayout>
@@ -191,6 +274,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const [savingPreset, setSavingPreset] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lastJob, setLastJob] = useState<{ id: string; status?: string; summary?: ParseSummary; error?: string | null } | null>(null);
+  const advancedId = useId();
 
   const cfg: OutputConfig = useMemo(() => ({ ...DEFAULT_OUTPUT_CONFIG, ...config }), [config]);
   const patch = (p: Partial<OutputConfig>) => {
@@ -410,6 +494,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   };
 
   const sampleMo = inspect?.mos[0]?.mo_name ?? "EUtranCellFDD";
+  const sampleColumn = inspect?.mos[0]?.attributes.find((a) => /[a-z][A-Z]/.test(a)) ?? "administrativeState";
   const fileName = (() => {
     if (!writesFiles) return null;
     const safe = sampleMo.replace(/[^\p{L}\p{N}_-]/gu, "_");
@@ -430,391 +515,616 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
 
   const isCustomDelim = !DELIMS.some((d) => d.value === cfg.delimiter);
 
+  const changedAdvanced = (Object.keys(ADVANCED_FIELDS) as (keyof OutputConfig)[]).filter(
+    (k) => !sameValue(cfg[k], DEFAULT_OUTPUT_CONFIG[k]),
+  );
+  const filtersActive = changedAdvanced.some((k) => FILTER_FIELDS.has(k));
+
+  const pickInputFiles = () =>
+    void pickFiles({ title: "Add network dumps", filters: FILTERS.dumps })
+      .then(addPaths)
+      .catch((e) => action.setError(String(e)));
+  const pickInputFolder = () =>
+    void pickFolder({ title: "Add a folder of dumps" })
+      .then((p) => p && addPaths([p]))
+      .catch((e) => action.setError(String(e)));
+
   return (
-    <div className="grid max-w-[1280px] grid-cols-1 gap-5 px-6 py-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-      {/* ---------------- Inputs ---------------- */}
-      <div className="flex min-w-0 flex-col gap-5">
-        <Panel
-          title="Inputs"
-          icon={FileInput}
-          aside={
-            <>
-              <Button
-                size="sm"
-                onClick={() => void pickFiles({ title: "Add network dumps", filters: FILTERS.dumps }).then(addPaths).catch((e) => action.setError(String(e)))}
-              >
-                <FilePlus2 className="size-3.5" /> Add files
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => void pickFolder({ title: "Add a folder of dumps" }).then((p) => p && addPaths([p])).catch((e) => action.setError(String(e)))}
-              >
-                <FolderPlus className="size-3.5" /> Add folder
-              </Button>
-            </>
-          }
-        >
-          <div
-            className={cn(
-              "m-3 rounded-lg border border-dashed transition-colors",
-              dragging ? "border-accent bg-accent-soft" : "border-line-strong",
-            )}
+    <div className="flex min-h-full flex-col">
+      <div className="grid w-full max-w-[1280px] flex-1 grid-cols-1 items-start gap-5 px-6 py-5 lg:grid-cols-[minmax(0,1fr)_minmax(420px,1fr)]">
+        {/* ---------------- Inputs ---------------- */}
+        <div className="flex min-w-0 flex-col gap-5">
+          <Panel
+            title={
+              <span className="flex items-center gap-2">
+                Inputs
+                {inputs.length > 0 && (
+                  <span className="text-[11.5px] font-normal text-muted tabular-nums">
+                    {inputs.length} input{inputs.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </span>
+            }
+            icon={FileInput}
+            aside={
+              <>
+                <Button size="sm" onClick={pickInputFiles}>
+                  <FilePlus2 className="size-3.5" /> Add files
+                </Button>
+                <Button size="sm" onClick={pickInputFolder}>
+                  <FolderPlus className="size-3.5" /> Add folder
+                </Button>
+              </>
+            }
           >
-            {inputs.length === 0 ? (
-              <EmptyState icon={Upload} title={dragging ? "Drop to add" : "Drop files, folders or archives here"} className="py-8">
-                Ericsson, Huawei, Nokia, ZTE and 3GPP PM dumps. <code className="font-mono">.zip</code>,{" "}
-                <code className="font-mono">.gz</code> and <code className="font-mono">.7z</code> archives are extracted on the fly.
-              </EmptyState>
+            {inputs.length === 0 || dragging ? (
+              <div
+                className={cn(
+                  "m-3 rounded-lg border border-dashed transition-colors duration-[120ms]",
+                  dragging ? "border-accent bg-accent-soft" : "border-line-strong",
+                )}
+              >
+                <EmptyState icon={Upload} title={dragging ? "Drop to add" : "Drop files, folders or archives here"} className="py-8">
+                  Ericsson, Huawei, Nokia, ZTE and 3GPP PM dumps. <code className="font-mono">.zip</code>,{" "}
+                  <code className="font-mono">.gz</code> and <code className="font-mono">.7z</code> archives are extracted on the fly.
+                </EmptyState>
+              </div>
             ) : (
-              <ul className="max-h-[220px] divide-y divide-line overflow-y-auto">
-                {inputs.map((p) => (
-                  <li key={p} className="group flex items-center gap-2 px-3 py-1.5">
-                    <FileInput className="size-3.5 shrink-0 text-faint" />
-                    <span className="truncate font-medium">{baseName(p)}</span>
-                    <span className="selectable min-w-0 flex-1 truncate font-mono text-[11px] text-faint" title={p}>
-                      {shortPath(p, 3)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setInputs((c) => c.filter((x) => x !== p))}
-                      className="flex size-6 items-center justify-center rounded text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg"
-                      aria-label={`Remove ${baseName(p)}`}
-                    >
-                      <X className="size-3.5" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <div className="m-3 flex flex-col gap-1.5">
+                <ul className="max-h-[220px] divide-y divide-line-subtle overflow-y-auto rounded-md bg-subtle">
+                  {inputs.map((p) => (
+                    <li key={p} className="group flex h-8 items-center gap-2 pr-1 pl-3">
+                      <FileInput aria-hidden className="size-3.5 shrink-0 text-faint" />
+                      <span className="max-w-[45%] shrink-0 truncate text-[12.5px] font-medium" title={baseName(p)}>
+                        {baseName(p)}
+                      </span>
+                      <span className="selectable min-w-0 flex-1 truncate font-mono text-[11px] text-faint" title={p}>
+                        {shortPath(p, 3)}
+                      </span>
+                      <RowActions>
+                        <IconButton
+                          size="xs"
+                          label={`Remove ${baseName(p)}`}
+                          onClick={() => setInputs((c) => c.filter((x) => x !== p))}
+                        >
+                          <X className="size-3.5" />
+                        </IconButton>
+                      </RowActions>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center gap-1.5 px-1 text-[11px] text-faint">
+                  <Upload aria-hidden className="size-3" /> Drop more files, folders or archives anywhere to add them
+                </div>
+              </div>
             )}
-          </div>
-          <form
-            className="flex gap-2 px-3 pb-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              // Split on newlines only: file paths may legitimately contain commas.
-              addPaths(
-                pathDraft
-                  .split(/\r?\n/)
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              );
-              setPathDraft("");
-            }}
-          >
-            <Input mono value={pathDraft} onChange={(e) => setPathDraft(e.target.value)} placeholder="…or paste a path and press Enter" className="flex-1" />
-            {inputs.length > 0 && (
-              <Button size="md" variant="ghost" onClick={() => setInputs([])}>
-                Clear
-              </Button>
-            )}
-          </form>
-          <div className="flex flex-wrap items-end gap-3 border-t border-line px-3 py-3">
-            <Field label="Vendor format" className="w-[220px]">
-              <Select
-                value={vendor}
-                onChange={(e) => {
-                  setVendorExplicit(true);
-                  setVendor(e.target.value as VendorFormat);
-                }}
-              >
-                {VENDOR_OPTIONS.map((v) => (
-                  <option key={v.value} value={v.value}>
-                    {v.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <div className="flex h-8 items-center gap-2">
-              {detection?.format ? (
-                <Badge tone="ok" title="Detected from file headers">
-                  <Sparkles className="size-3" /> {detection.label}
-                </Badge>
-              ) : inputs.length > 0 && inTauri() ? (
-                <Badge tone="warn">Not recognised</Badge>
-              ) : null}
-              {detection?.format && vendor !== "auto" && vendor !== detection.format && <Badge tone="warn">Override active</Badge>}
-            </div>
-            <div className="ml-auto flex gap-2">
-              <Button size="md" disabled={inputs.length === 0 || action.isBusy("detect")} onClick={() => void action.run("detect", () => api.detectFormat(inputs)).then((d) => d && setDetection(d))}>
-                <ScanSearch className="size-3.5" /> Detect
-              </Button>
-              <Button size="md" disabled={inputs.length === 0 || action.isBusy("inspect")} onClick={() => void doInspect()}>
+            <form
+              className="flex gap-2 px-3 pb-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                // Split on newlines only: file paths may legitimately contain commas.
+                addPaths(
+                  pathDraft
+                    .split(/\r?\n/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                );
+                setPathDraft("");
+              }}
+            >
+              <Input
+                mono
+                value={pathDraft}
+                onChange={(e) => setPathDraft(e.target.value)}
+                placeholder="…or paste a path and press Enter"
+                aria-label="Add input path"
+                className="flex-1"
+              />
+              {inputs.length > 0 && (
+                <ConfirmButton size="md" onConfirm={() => setInputs([])} confirmLabel="Clear all?" title="Remove every input">
+                  Clear
+                </ConfirmButton>
+              )}
+            </form>
+            <div className="flex flex-wrap items-end gap-3 border-t border-line-subtle px-3 py-3">
+              <Field label="Vendor format" className="w-[220px]">
+                <Select
+                  value={vendor}
+                  onChange={(e) => {
+                    setVendorExplicit(true);
+                    setVendor(e.target.value as VendorFormat);
+                  }}
+                >
+                  {VENDOR_OPTIONS.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <div className="flex h-8 items-center gap-1.5">
+                {detection?.format ? (
+                  <Badge tone="ok" title="Detected from file headers">
+                    <Sparkles className="size-3" /> {detection.label}
+                  </Badge>
+                ) : inputs.length > 0 && inTauri() ? (
+                  <Badge tone="warn">Not recognised</Badge>
+                ) : null}
+                {detection?.format && vendor !== "auto" && vendor !== detection.format && <Badge tone="warn">Override active</Badge>}
+                <IconButton
+                  size="sm"
+                  label="Re-detect format"
+                  disabled={inputs.length === 0 || action.isBusy("detect")}
+                  onClick={() => void action.run("detect", () => api.detectFormat(inputs)).then((d) => d && setDetection(d))}
+                >
+                  {action.isBusy("detect") ? <Spinner /> : <ScanSearch className="size-3.5" />}
+                </IconButton>
+              </div>
+              <Button size="md" className="ml-auto" disabled={inputs.length === 0 || action.isBusy("inspect")} onClick={() => void doInspect()}>
                 {action.isBusy("inspect") ? <Spinner /> : <Eye className="size-3.5" />} Inspect before parsing
               </Button>
             </div>
-          </div>
-        </Panel>
+          </Panel>
 
-        {inspect && <InspectCard report={inspect} onClose={() => setInspect(null)} onIncludeMos={(mos) => patch({ include_mos: mos })} />}
+          {inspect && <InspectCard report={inspect} onClose={() => setInspect(null)} onIncludeMos={(mos) => patch({ include_mos: mos })} />}
 
-        {lastJob && <LastJobCard job={lastJob} />}
-      </div>
+          {lastJob && <LastJobCard job={lastJob} />}
+        </div>
 
-      {/* ---------------- Output ---------------- */}
-      <div className="flex min-w-0 flex-col gap-5">
-        <Panel
-          title="Output customization"
-          icon={Sparkles}
-          aside={
-            savingPreset ? (
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void savePreset();
-                }}
-              >
-                <Input autoFocus value={presetName} onChange={(e) => setPresetName(e.target.value)} placeholder="Preset name" className="h-7 w-40" />
-                <Button
-                  size="sm"
-                  type="submit"
-                  variant="primary"
-                  disabled={!presetName.trim() || !!presetCharProblem || action.isBusy("preset")}
-                  title={presetCharProblem ?? undefined}
+        {/* ---------------- Output ---------------- */}
+        <div className="flex min-w-0 flex-col gap-5">
+          <Panel
+            title="Output customization"
+            icon={Sparkles}
+            aside={
+              savingPreset ? (
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void savePreset();
+                  }}
                 >
-                  Save
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSavingPreset(false)}>
-                  Cancel
-                </Button>
-              </form>
-            ) : (
-              <Button size="sm" onClick={() => setSavingPreset(true)} disabled={!inTauri()}>
-                <Save className="size-3.5" /> Save as preset
-              </Button>
-            )
-          }
-        >
-          {savingPreset && presetCharProblem && (
-            <Banner tone="warn" className="mx-4 mt-3">
-              {presetCharProblem}
-            </Banner>
-          )}
-          {/* Presets */}
-          <div className="flex flex-wrap gap-1.5 border-b border-line px-4 py-3">
-            {builtins.map((p) => (
-              <PresetChip key={p.id} active={activePreset === p.id} onClick={() => applyPreset(p.id, p.config)} label={p.label} />
-            ))}
-            {saved.map((p) => (
-              <PresetChip
-                key={p.id}
-                active={activePreset === p.id}
-                onClick={() => applyPreset(p.id, p.config)}
-                label={p.name}
-                saved
-                onDelete={() => void deletePreset(p.id)}
-              />
-            ))}
-            {builtins.length === 0 && saved.length === 0 && <span className="text-[12px] text-faint">Presets load from the desktop backend.</span>}
-          </div>
-
-          <div className="flex flex-col gap-4 px-4 py-4">
-            <Field label="Output format">
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {FORMAT_OPTIONS.map((f) => (
-                  <button
-                    key={f.value}
-                    type="button"
-                    title={f.hint}
-                    onClick={() => patch({ format: f.value })}
-                    className={cn(
-                      "flex h-12 flex-col items-start justify-center rounded-md border px-2.5 text-left",
-                      cfg.format === f.value ? "border-accent bg-accent-soft" : "border-line hover:bg-hover",
-                    )}
-                  >
-                    <span className="text-[12.5px] font-medium">{f.label}</span>
-                    <span className="truncate text-[10.5px] text-faint">{f.hint}</span>
-                  </button>
-                ))}
-              </div>
-            </Field>
-
-            {writesFiles && (
-              <Field label="Output directory">
-                <PathInput
-                  kind="folder"
-                  value={outputDir}
-                  onChange={setOutputDir}
-                  onBrowse={() => void pickFolder({ title: "Choose output directory" }).then((p) => p && setOutputDir(p))}
-                />
-              </Field>
-            )}
-            {writesDb && (
-              <Field label="Snapshot tag" hint="Labels this load (e.g. 2026-12-01). Tables get a __tag suffix so snapshots can be diffed.">
-                <Input value={cfg.snapshot_tag ?? ""} onChange={(e) => patch({ snapshot_tag: e.target.value || null })} placeholder="optional, e.g. 2026-12-01" />
-              </Field>
-            )}
-
-            {delimited && cfg.format !== "tsv" && (
-              <Field label="Delimiter">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Segmented
-                    value={isCustomDelim ? "__custom" : cfg.delimiter}
-                    onChange={(v) => patch({ delimiter: v === "__custom" ? "~" : v })}
-                    options={[...DELIMS, { value: "__custom", label: "Custom" }]}
+                  <Input
+                    autoFocus
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    onKeyDown={(e) => e.key === "Escape" && setSavingPreset(false)}
+                    placeholder="Preset name"
+                    aria-label="Preset name"
+                    className="h-7 w-40"
                   />
-                  {isCustomDelim && (
-                    <Input value={cfg.delimiter} onChange={(e) => patch({ delimiter: lastCodePoint(e.target.value) })} className="w-12 text-center font-mono" aria-label="Custom delimiter" />
+                  <Button
+                    size="sm"
+                    type="submit"
+                    variant="primary"
+                    disabled={!presetName.trim() || !!presetCharProblem || action.isBusy("preset")}
+                    title={presetCharProblem ?? undefined}
+                  >
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSavingPreset(false)}>
+                    Cancel
+                  </Button>
+                </form>
+              ) : (
+                <Button size="sm" onClick={() => setSavingPreset(true)} disabled={!inTauri()}>
+                  <Save className="size-3.5" /> Save as preset
+                </Button>
+              )
+            }
+          >
+            {savingPreset && presetCharProblem && (
+              <Banner tone="warn" className="mx-4 mt-3">
+                {presetCharProblem}
+              </Banner>
+            )}
+
+            <div className="flex flex-col divide-y divide-line-subtle">
+              {/* 1 · Presets */}
+              <section className="flex flex-col gap-2.5 px-4 py-3.5">
+                <SectionLabel>Presets</SectionLabel>
+                <div className="flex flex-wrap gap-1.5">
+                  {builtins.map((p) => (
+                    <PresetChip key={p.id} active={activePreset === p.id} onClick={() => applyPreset(p.id, p.config)} label={p.label} />
+                  ))}
+                  {saved.map((p) => (
+                    <PresetChip
+                      key={p.id}
+                      active={activePreset === p.id}
+                      onClick={() => applyPreset(p.id, p.config)}
+                      label={p.name}
+                      saved
+                      onDelete={() => void deletePreset(p.id)}
+                    />
+                  ))}
+                  {activePreset === null && (builtins.length > 0 || saved.length > 0) && (
+                    <span
+                      aria-current="true"
+                      title="Current settings don't match a preset. Use “Save as preset” to keep them."
+                      className="inline-flex h-7 items-center rounded-full border border-dashed border-accent/50 bg-accent-soft px-3 text-[12px] font-medium text-fg"
+                    >
+                      Custom (unsaved)
+                    </span>
+                  )}
+                  {builtins.length === 0 && saved.length === 0 && (
+                    <span className="text-[12px] text-faint">Presets load from the desktop backend.</span>
                   )}
                 </div>
-              </Field>
-            )}
+              </section>
 
-            {delimited && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Toggle checked={cfg.utf8_bom} onChange={(v) => patch({ utf8_bom: v })} label="UTF-8 BOM" hint="Makes Excel detect accents and special characters correctly." />
-                <Field label="Line ending">
-                  <Segmented<LineEnding>
-                    size="sm"
-                    value={cfg.line_ending}
-                    onChange={(v) => patch({ line_ending: v })}
-                    options={[
-                      { value: "lf", label: "LF (Unix)" },
-                      { value: "crlf", label: "CRLF (Windows)" },
-                    ]}
+              {/* 2 · Format & destination */}
+              <section className="flex flex-col gap-3 px-4 py-3.5">
+                <SectionLabel>Format &amp; destination</SectionLabel>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-muted">Files</span>
+                  <RadioCards
+                    aria-label="File output format"
+                    value={cfg.format}
+                    onChange={(v) => patch({ format: v })}
+                    options={FILE_FORMATS}
+                    columns={2}
                   />
-                </Field>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="Column order">
-                <Select value={cfg.column_order} onChange={(e) => patch({ column_order: e.target.value as ColumnOrder })}>
-                  <option value="discovered">As discovered</option>
-                  <option value="alphabetical">Alphabetical</option>
-                  <option value="alphabetical_keys_first">Alphabetical, keys first</option>
-                </Select>
-              </Field>
-              <Field label="Column casing">
-                <Select value={cfg.column_casing} onChange={(e) => patch({ column_casing: e.target.value as ColumnCasing })}>
-                  <option value="original">Original</option>
-                  <option value="lowercase">lowercase</option>
-                  <option value="snake_case">snake_case</option>
-                </Select>
-              </Field>
-            </div>
-
-            <div className="rounded-md border border-line bg-subtle/60 px-3 py-2.5">
-              <div className="text-[11px] font-medium text-muted">Output preview</div>
-              <div className="mt-1 flex flex-col gap-0.5 font-mono text-[12px]">
-                {fileName && (
-                  <span className="selectable truncate">
-                    <FileSpreadsheet className="mr-1.5 inline size-3.5 text-accent" />
-                    {outputDir ? `${shortPath(outputDir, 2)}/` : ""}
-                    {fileName}
-                  </span>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[11.5px] font-medium text-muted">Project database</span>
+                  <RadioCards
+                    aria-label="Database output format"
+                    value={cfg.format}
+                    onChange={(v) => patch({ format: v })}
+                    options={DB_FORMATS}
+                    className="grid-cols-[repeat(auto-fit,minmax(150px,1fr))]"
+                  />
+                </div>
+                {writesFiles && (
+                  <Field label="Output directory">
+                    <PathInput
+                      kind="folder"
+                      value={outputDir}
+                      onChange={setOutputDir}
+                      onBrowse={() => void pickFolder({ title: "Choose output directory" }).then((p) => p && setOutputDir(p))}
+                    />
+                  </Field>
                 )}
-                {tablePreview && (
-                  <span className="selectable truncate">
-                    <Database className="mr-1.5 inline size-3.5 text-live" />
-                    {tablePreview} <span className="text-faint">(DuckDB table)</span>
-                  </span>
+                {writesDb && (
+                  <Field label="Snapshot tag" hint="Labels this load (e.g. 2026-12-01). Tables get a __tag suffix so snapshots can be diffed.">
+                    <Input value={cfg.snapshot_tag ?? ""} onChange={(e) => patch({ snapshot_tag: e.target.value || null })} placeholder="optional, e.g. 2026-12-01" />
+                  </Field>
                 )}
-              </div>
-            </div>
+              </section>
 
-            {/* Advanced */}
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((s) => !s)}
-              className="flex items-center gap-1.5 self-start text-[12px] font-medium text-muted hover:text-fg"
-            >
-              {showAdvanced ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-              Advanced output options
-            </button>
-            {showAdvanced && (
-              <div className="flex flex-col gap-4 border-l-2 border-line pl-4">
-                {delimited && (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <Field label="Quote char">
-                      <Input value={cfg.quote_char} onChange={(e) => patch({ quote_char: lastCodePoint(e.target.value) || '"' })} className="font-mono" />
+              {/* 3 · Delimited text */}
+              {delimited && (
+                <section className="flex flex-col gap-3 px-4 py-3.5">
+                  <SectionLabel>Delimited text</SectionLabel>
+                  {cfg.format !== "tsv" && (
+                    <Field label="Delimiter">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Segmented
+                          size="sm"
+                          aria-label="Delimiter"
+                          value={isCustomDelim ? "__custom" : cfg.delimiter}
+                          onChange={(v) => patch({ delimiter: v === "__custom" ? "~" : v })}
+                          options={[...DELIMS, { value: "__custom", label: "Custom" }]}
+                        />
+                        {isCustomDelim && (
+                          <Input
+                            value={cfg.delimiter}
+                            onChange={(e) => patch({ delimiter: lastCodePoint(e.target.value) })}
+                            className="h-7 w-12 text-center font-mono"
+                            aria-label="Custom delimiter"
+                          />
+                        )}
+                      </div>
                     </Field>
-                    <Field label="Quoting" className="col-span-1 sm:col-span-2">
+                  )}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
+                    <Field label="Quote char">
+                      <Input
+                        value={cfg.quote_char}
+                        onChange={(e) => patch({ quote_char: lastCodePoint(e.target.value) || '"' })}
+                        className="h-7 w-12 text-center font-mono"
+                      />
+                    </Field>
+                    <Field label="Quoting">
                       <Segmented<QuotingMode>
                         size="sm"
+                        aria-label="Quoting mode"
                         value={cfg.quoting}
                         onChange={(v) => patch({ quoting: v })}
                         options={[
-                          { value: "minimal", label: "Minimal" },
-                          { value: "always", label: "Always" },
-                          { value: "non_numeric", label: "Non-numeric" },
+                          { value: "minimal", label: "Minimal", title: "Quote only when needed" },
+                          { value: "always", label: "Always", title: "Quote every field" },
+                          { value: "non_numeric", label: "Non-numeric", title: "Quote text fields only" },
                         ]}
                       />
                     </Field>
                   </div>
-                )}
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Null value" hint="Text written for missing values">
-                    <Input mono value={cfg.null_value} onChange={(e) => patch({ null_value: e.target.value })} placeholder="(empty)" />
+                  <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                    <Field label="Line ending">
+                      <Segmented<LineEnding>
+                        size="sm"
+                        aria-label="Line ending"
+                        value={cfg.line_ending}
+                        onChange={(v) => patch({ line_ending: v })}
+                        options={[
+                          { value: "lf", label: "LF", title: "Unix / macOS" },
+                          { value: "crlf", label: "CRLF", title: "Windows" },
+                        ]}
+                      />
+                    </Field>
+                    <Switch
+                      checked={cfg.utf8_bom}
+                      onChange={(v) => patch({ utf8_bom: v })}
+                      label="UTF-8 BOM"
+                      hint="Helps Excel read accents correctly"
+                      className="pb-0.5"
+                    />
+                  </div>
+                </section>
+              )}
+
+              {/* 4 · Columns */}
+              <section className="flex flex-col gap-3 px-4 py-3.5">
+                <SectionLabel>Columns</SectionLabel>
+                <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                  <Field label="Order">
+                    <Segmented<ColumnOrder>
+                      size="sm"
+                      aria-label="Column order"
+                      value={cfg.column_order}
+                      onChange={(v) => patch({ column_order: v })}
+                      options={[
+                        { value: "discovered", label: "As found", title: "Order in which attributes are discovered" },
+                        { value: "alphabetical", label: "A–Z", title: "Alphabetical" },
+                        { value: "alphabetical_keys_first", label: "Keys first", title: "Alphabetical, key columns first" },
+                      ]}
+                    />
                   </Field>
-                  <Field label="List separator" hint="Joins multi-valued attributes">
-                    <Input mono value={cfg.list_separator} onChange={(e) => patch({ list_separator: e.target.value })} />
-                  </Field>
-                  <Field label="File prefix">
-                    <Input mono value={cfg.file_prefix} onChange={(e) => patch({ file_prefix: e.target.value })} placeholder="e.g. ERI_" />
-                  </Field>
-                  <Field label="File suffix">
-                    <Input mono value={cfg.file_suffix} onChange={(e) => patch({ file_suffix: e.target.value })} placeholder="e.g. _20261201" />
-                  </Field>
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Toggle checked={cfg.overwrite} onChange={(v) => patch({ overwrite: v })} label="Overwrite existing" hint="Replace files / tables with the same name" />
-                  <Toggle checked={cfg.include_meta_columns} onChange={(v) => patch({ include_meta_columns: v })} label="Include meta columns" hint="FILENAME, DATETIME and vendor header fields" />
-                  <Toggle checked={cfg.separate_switches} onChange={(v) => patch({ separate_switches: v })} label="Separate Huawei switches" hint="FLAG1-1&FLAG2-0 → one column per switch" />
-                </div>
-                <div className="text-[11px] font-semibold tracking-wider text-faint uppercase">Filtering</div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="Include MOs" hint="Comma-separated names or globs (EUtran*)">
-                    <ListInput value={cfg.include_mos} onChange={(v) => patch({ include_mos: v })} placeholder="all" />
-                  </Field>
-                  <Field label="Exclude MOs">
-                    <ListInput value={cfg.exclude_mos} onChange={(v) => patch({ exclude_mos: v })} placeholder="none" />
-                  </Field>
-                  <Field label="Include columns">
-                    <ListInput value={cfg.include_columns} onChange={(v) => patch({ include_columns: v })} placeholder="all" />
-                  </Field>
-                  <Field label="Exclude columns">
-                    <ListInput value={cfg.exclude_columns} onChange={(v) => patch({ exclude_columns: v })} placeholder="none" />
-                  </Field>
-                  <Field label="Max rows per MO" hint="Quick sampling cap (empty = no limit)">
-                    <Input
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={cfg.max_rows_per_mo ?? ""}
-                      onChange={(e) => {
-                        const n = Number(e.target.value);
-                        patch({ max_rows_per_mo: e.target.value && Number.isFinite(n) ? toInt(n, 1, 1) : null });
-                      }}
-                      placeholder="no limit"
+                  <Field label="Casing">
+                    <Segmented<ColumnCasing>
+                      size="sm"
+                      aria-label="Column casing"
+                      value={cfg.column_casing}
+                      onChange={(v) => patch({ column_casing: v })}
+                      options={[
+                        { value: "original", label: "Original" },
+                        { value: "lowercase", label: "lower" },
+                        { value: "snake_case", label: "snake_case" },
+                      ]}
                     />
                   </Field>
                 </div>
+                <div className="flex min-w-0 items-center gap-2 font-mono text-[11.5px]" aria-live="polite">
+                  <span className="text-faint">Preview</span>
+                  <span className="truncate text-muted">{sampleColumn}</span>
+                  <span aria-hidden className="text-faint">
+                    →
+                  </span>
+                  <span className="truncate text-fg">{applyCasing(sampleColumn, cfg.column_casing)}</span>
+                </div>
+              </section>
+
+              {/* 5 · Advanced */}
+              <section className="flex flex-col">
+                <button
+                  type="button"
+                  aria-expanded={showAdvanced}
+                  aria-controls={advancedId}
+                  onClick={() => setShowAdvanced((s) => !s)}
+                  className="flex h-10 items-center gap-2 px-4 text-left text-[12.5px] font-medium text-fg transition-colors duration-[120ms] hover:bg-hover"
+                >
+                  <ChevronRight
+                    aria-hidden
+                    className={cn("size-3.5 text-faint transition-transform duration-[160ms]", showAdvanced && "rotate-90")}
+                  />
+                  Advanced
+                  {changedAdvanced.length > 0 && (
+                    <Badge
+                      tone={filtersActive ? "warn" : "accent"}
+                      title={`Changed: ${changedAdvanced.map((k) => ADVANCED_FIELDS[k]).join(", ")}`}
+                    >
+                      {changedAdvanced.length} changed
+                    </Badge>
+                  )}
+                  <span className="ml-auto truncate text-[11.5px] font-normal text-faint">Naming, behaviour, filtering</span>
+                </button>
+                {showAdvanced && (
+                  <div id={advancedId} className="flex flex-col gap-4 px-4 pt-1 pb-4">
+                    <div className="flex flex-col gap-2.5">
+                      <SectionLabel>Naming</SectionLabel>
+                      <div className="grid grid-cols-2 gap-3">
+                        <Field label="File prefix">
+                          <Input mono value={cfg.file_prefix} onChange={(e) => patch({ file_prefix: e.target.value })} placeholder="e.g. ERI_" />
+                        </Field>
+                        <Field label="File suffix">
+                          <Input mono value={cfg.file_suffix} onChange={(e) => patch({ file_suffix: e.target.value })} placeholder="e.g. _20261201" />
+                        </Field>
+                        <Field label="Null value" hint="Text written for missing values">
+                          <Input mono value={cfg.null_value} onChange={(e) => patch({ null_value: e.target.value })} placeholder="(empty)" />
+                        </Field>
+                        <Field label="List separator" hint="Joins multi-valued attributes">
+                          <Input mono value={cfg.list_separator} onChange={(e) => patch({ list_separator: e.target.value })} />
+                        </Field>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      <SectionLabel>Behaviour</SectionLabel>
+                      <div className="flex flex-col divide-y divide-line-subtle rounded-md bg-subtle">
+                        <Switch
+                          layout="row"
+                          className="px-3 py-2.5"
+                          checked={cfg.overwrite}
+                          onChange={(v) => patch({ overwrite: v })}
+                          label="Overwrite existing"
+                          hint="Replace files / tables with the same name"
+                        />
+                        <Switch
+                          layout="row"
+                          className="px-3 py-2.5"
+                          checked={cfg.include_meta_columns}
+                          onChange={(v) => patch({ include_meta_columns: v })}
+                          label="Include meta columns"
+                          hint="FILENAME, DATETIME and vendor header fields"
+                        />
+                        <Switch
+                          layout="row"
+                          className="px-3 py-2.5"
+                          checked={cfg.separate_switches}
+                          onChange={(v) => patch({ separate_switches: v })}
+                          label="Separate Huawei switches"
+                          hint="FLAG1-1&FLAG2-0 → one column per switch"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      <SectionLabel aside={filtersActive ? <Badge tone="warn">Rows or columns filtered</Badge> : undefined}>
+                        Filtering
+                      </SectionLabel>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Field label="Include MOs" hint="Comma-separated names or globs (EUtran*)">
+                          <ListInput aria-label="Include MOs" value={cfg.include_mos} onChange={(v) => patch({ include_mos: v })} placeholder="all" />
+                        </Field>
+                        <Field label="Exclude MOs">
+                          <ListInput aria-label="Exclude MOs" value={cfg.exclude_mos} onChange={(v) => patch({ exclude_mos: v })} placeholder="none" />
+                        </Field>
+                        <Field label="Include columns">
+                          <ListInput
+                            aria-label="Include columns"
+                            value={cfg.include_columns}
+                            onChange={(v) => patch({ include_columns: v })}
+                            placeholder="all"
+                          />
+                        </Field>
+                        <Field label="Exclude columns">
+                          <ListInput
+                            aria-label="Exclude columns"
+                            value={cfg.exclude_columns}
+                            onChange={(v) => patch({ exclude_columns: v })}
+                            placeholder="none"
+                          />
+                        </Field>
+                        <Field label="Max rows per MO" hint="Quick sampling cap (empty = no limit)">
+                          <Input
+                            type="number"
+                            min={1}
+                            step={1}
+                            value={cfg.max_rows_per_mo ?? ""}
+                            onChange={(e) => {
+                              const n = Number(e.target.value);
+                              patch({ max_rows_per_mo: e.target.value && Number.isFinite(n) ? toInt(n, 1, 1) : null });
+                            }}
+                            placeholder="no limit"
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+          </Panel>
+        </div>
+      </div>
+
+      {/* ---------------- Sticky run bar ---------------- */}
+      <div className="sticky bottom-0 z-10 border-t border-line bg-surface/95 backdrop-blur-sm">
+        {action.error && (
+          <div className="max-w-[1280px] px-6 pt-2.5">
+            <Banner onClose={() => action.setError(null)}>{action.error}</Banner>
+          </div>
+        )}
+        <div className="flex max-w-[1280px] items-center gap-4 px-6 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 items-center gap-2 text-[12px]">
+              <span className="shrink-0 font-medium text-fg tabular-nums">
+                {inputs.length} input{inputs.length === 1 ? "" : "s"}
+              </span>
+              <span aria-hidden className="text-faint">
+                ·
+              </span>
+              <span className="shrink-0 text-muted">{FORMAT_LABEL[cfg.format]}</span>
+              {problems.length > 0 && <ProblemsSummary problems={problems} muted={inputs.length === 0} />}
+            </div>
+            {(fileName || tablePreview) && (
+              <div className="flex min-w-0 items-center gap-4 font-mono text-[11.5px] text-muted">
+                {fileName && (
+                  <span
+                    className="selectable flex min-w-0 items-center gap-1.5"
+                    title={`${outputDir ? `${outputDir}/` : ""}${fileName}`}
+                  >
+                    <FileSpreadsheet aria-hidden className="size-3.5 shrink-0 text-accent" />
+                    <span className="truncate">
+                      {outputDir ? <span className="text-faint">{shortPath(outputDir, 2)}/</span> : null}
+                      {fileName}
+                    </span>
+                  </span>
+                )}
+                {tablePreview && (
+                  <span className="selectable flex min-w-0 items-center gap-1.5" title={`DuckDB table ${tablePreview}`}>
+                    <Database aria-hidden className="size-3.5 shrink-0 text-live" />
+                    <span className="truncate">{tablePreview}</span>
+                  </span>
+                )}
               </div>
             )}
           </div>
-
-          <div className="flex flex-col gap-2 border-t border-line bg-subtle/50 px-4 py-3">
-            {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
-            {problems.length > 0 && inputs.length > 0 && (
-              <ul className="list-inside list-disc text-[12px] text-warn">
-                {problems.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            )}
-            <div className="flex items-center gap-3">
-              <span className="text-[12px] text-muted">
-                {inputs.length} input{inputs.length === 1 ? "" : "s"} · {FORMAT_OPTIONS.find((f) => f.value === cfg.format)?.label}
-              </span>
-              <Button variant="primary" className="ml-auto" disabled={problems.length > 0 || action.isBusy("parse")} onClick={() => void runParse()}>
-                {action.isBusy("parse") ? <Spinner /> : <Play className="size-3.5" />} Run parse
-              </Button>
-            </div>
-          </div>
-        </Panel>
+          <Button
+            variant="primary"
+            className="shrink-0"
+            disabled={problems.length > 0 || action.isBusy("parse")}
+            title={problems[0]}
+            onClick={() => void runParse()}
+          >
+            {action.isBusy("parse") ? <Spinner /> : <Play className="size-3.5" />} Run parse
+          </Button>
+        </div>
       </div>
     </div>
+  );
+}
+
+/** First validation problem inline; the rest in a compact popover. */
+function ProblemsSummary({ problems, muted }: { problems: string[]; muted?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useDismiss<HTMLSpanElement>(open, () => setOpen(false));
+  const popId = useId();
+  const rest = problems.length - 1;
+  return (
+    <span ref={ref} className={cn("relative flex min-w-0 items-center gap-1.5", muted ? "text-faint" : "text-warn")}>
+      <span aria-hidden className="text-faint">
+        ·
+      </span>
+      {!muted && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
+      <span className="truncate" role="status">
+        {problems[0]}
+      </span>
+      {rest > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? popId : undefined}
+            onClick={() => setOpen((o) => !o)}
+            className="shrink-0 rounded-[var(--radius-chip)] px-1 text-[11.5px] font-medium underline-offset-2 hover:underline"
+          >
+            +{rest} more
+          </button>
+          <Popover open={open} side="top" align="start" id={popId} className="w-[320px] p-2">
+            <ul className="flex flex-col gap-1.5 text-[12px] text-fg">
+              {problems.map((p) => (
+                <li key={p} className="flex items-start gap-2">
+                  <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warn" />
+                  {p}
+                </li>
+              ))}
+            </ul>
+          </Popover>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -834,25 +1144,31 @@ function PresetChip({
   return (
     <span
       className={cn(
-        "group inline-flex h-7 items-center rounded-full border text-[12px]",
-        active ? "border-accent bg-accent-soft font-medium text-fg" : "border-line text-muted hover:bg-hover hover:text-fg",
+        "group inline-flex h-7 items-center rounded-full border text-[12px] transition-colors duration-[120ms]",
+        active ? "border-accent/60 bg-accent-soft font-medium text-fg" : "border-line text-muted hover:bg-hover hover:text-fg",
       )}
     >
-      <button type="button" onClick={onClick} className="flex h-full items-center gap-1 pr-1 pl-3">
-        {saved && <Save className="size-3 text-faint" />}
+      <button
+        type="button"
+        aria-pressed={active}
+        onClick={onClick}
+        className={cn("flex h-full items-center gap-1 rounded-full pl-3", onDelete ? "pr-1" : "pr-3")}
+      >
+        {saved && <Save aria-hidden className="size-3 text-faint" />}
         {label}
       </button>
-      {onDelete ? (
-        <button
-          type="button"
-          onClick={onDelete}
-          className="mr-1 flex size-5 items-center justify-center rounded-full text-faint opacity-0 group-hover:opacity-100 hover:bg-danger/10 hover:text-danger"
-          aria-label={`Delete preset ${label}`}
-        >
-          <X className="size-3" />
-        </button>
-      ) : (
-        <span className="w-2" />
+      {onDelete && (
+        <RowActions className="mr-0.5">
+          <ConfirmButton
+            size="icon-xs"
+            className="rounded-full"
+            title={`Delete preset ${label}`}
+            confirmLabel="Delete?"
+            onConfirm={onDelete}
+          >
+            <X className="size-3" />
+          </ConfirmButton>
+        </RowActions>
       )}
     </span>
   );
@@ -870,23 +1186,46 @@ function InspectCard({
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const baseId = useId();
   const mos = report.mos.filter((m) => m.mo_name.toLowerCase().includes(q.toLowerCase()));
   const totalRows = report.mos.reduce((a, m) => a + m.instance_count, 0);
+  const visiblePicked = mos.filter((m) => picked.has(m.mo_name)).length;
+  const allVisible = mos.length > 0 && visiblePicked === mos.length;
+
+  const toggle = (name: string, on: boolean) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      if (on) n.add(name);
+      else n.delete(name);
+      return n;
+    });
+
+  const toggleAllVisible = (on: boolean) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      for (const m of mos) {
+        if (on) n.add(m.mo_name);
+        else n.delete(m.mo_name);
+      }
+      return n;
+    });
+
   return (
     <Panel
       title="Inspection"
       icon={Eye}
       aside={
-        <>
-          <span className="text-[11.5px] text-muted">
-            {report.files.length} files · {formatBytes(report.total_bytes)} · {report.mos.length} MOs · {formatNumber(totalRows)} rows
-          </span>
-          <Button size="icon" variant="ghost" onClick={onClose} aria-label="Close inspection">
-            <X className="size-3.5" />
-          </Button>
-        </>
+        <IconButton label="Close inspection" onClick={onClose}>
+          <X className="size-3.5" />
+        </IconButton>
       }
     >
+      <div className="flex flex-wrap gap-x-5 gap-y-1 px-3 pt-3">
+        <Stat label="Files" value={formatNumber(report.files.length)} />
+        <Stat label="Size" value={formatBytes(report.total_bytes)} />
+        <Stat label="MOs" value={formatNumber(report.mos.length)} />
+        <Stat label="Rows" value={formatNumber(totalRows)} />
+      </div>
       {report.warnings.length > 0 && (
         <Banner tone="warn" className="m-3 mb-0">
           {report.warnings.slice(0, 5).join(" · ")}
@@ -905,52 +1244,75 @@ function InspectCard({
       )}
       <div className="flex items-center gap-2 px-3 pt-3">
         <div className="relative flex-1">
-          <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter MOs" className="w-full pl-8" />
+          <Search aria-hidden className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter MOs" aria-label="Filter MOs" className="w-full pl-8" />
         </div>
-        <Button size="md" disabled={picked.size === 0} onClick={() => onIncludeMos([...picked])} title="Set 'Include MOs' to the selected MOs">
+        <Button
+          size="md"
+          variant={picked.size > 0 ? "primary" : "secondary"}
+          disabled={picked.size === 0}
+          onClick={() => onIncludeMos([...picked])}
+          title="Set 'Include MOs' to the selected MOs"
+        >
           Parse only selected ({picked.size})
         </Button>
       </div>
-      <ul className="m-3 max-h-[320px] divide-y divide-line overflow-y-auto rounded-md border border-line">
-        {mos.map((m) => (
-          <li key={m.mo_name}>
-            <div className="flex items-center gap-2 px-3 py-1.5">
-              <input
-                type="checkbox"
-                checked={picked.has(m.mo_name)}
-                onChange={(e) =>
-                  setPicked((s) => {
-                    const n = new Set(s);
-                    if (e.target.checked) n.add(m.mo_name);
-                    else n.delete(m.mo_name);
-                    return n;
-                  })
-                }
-                className="accent-[var(--accent)]"
-                aria-label={`Select ${m.mo_name}`}
-              />
-              <button type="button" onClick={() => setOpen(open === m.mo_name ? null : m.mo_name)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                {open === m.mo_name ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
-                <span className="truncate font-medium">{m.mo_name}</span>
-                <span className="ml-auto shrink-0 text-[11.5px] text-muted tabular-nums">
-                  {formatNumber(m.instance_count)} rows · {m.attributes.length} cols
-                </span>
-              </button>
-            </div>
-            {open === m.mo_name && (
-              <div className="selectable flex flex-wrap gap-1 bg-subtle/60 px-9 py-2">
-                {m.attributes.map((a) => (
-                  <code key={a} className="rounded border border-line bg-panel px-1.5 font-mono text-[11px]">
-                    {a}
-                  </code>
-                ))}
-              </div>
-            )}
-          </li>
-        ))}
-        {mos.length === 0 && <li className="px-3 py-4 text-center text-[12px] text-faint">No MOs match.</li>}
-      </ul>
+      <div className="m-3 max-h-[320px] overflow-y-auto rounded-md border border-line">
+        <div className="sticky top-0 z-[1] flex h-8 items-center gap-2 border-b border-line bg-subtle px-3 text-[11.5px] font-medium text-muted">
+          <Checkbox
+            aria-label="Select all visible MOs"
+            checked={allVisible}
+            indeterminate={visiblePicked > 0 && !allVisible}
+            disabled={mos.length === 0}
+            onChange={toggleAllVisible}
+          />
+          <span className="pl-5">MO</span>
+          <span className="ml-auto">Rows · Cols</span>
+        </div>
+        <ul className="divide-y divide-line-subtle">
+          {mos.map((m) => {
+            const expanded = open === m.mo_name;
+            const panelId = `${baseId}-${m.mo_name}`;
+            return (
+              <li key={m.mo_name}>
+                <div className="flex h-8 items-center gap-2 px-3 hover:bg-hover">
+                  <Checkbox
+                    aria-label={`Select ${m.mo_name}`}
+                    checked={picked.has(m.mo_name)}
+                    onChange={(v) => toggle(m.mo_name, v)}
+                  />
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={expanded ? panelId : undefined}
+                    onClick={() => setOpen(expanded ? null : m.mo_name)}
+                    className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
+                    <ChevronRight
+                      aria-hidden
+                      className={cn("size-3.5 shrink-0 text-faint transition-transform duration-[160ms]", expanded && "rotate-90")}
+                    />
+                    <span className="truncate text-[12.5px] font-medium">{m.mo_name}</span>
+                    <span className="ml-auto shrink-0 text-[11.5px] text-muted tabular-nums">
+                      {formatNumber(m.instance_count)} · {m.attributes.length}
+                    </span>
+                  </button>
+                </div>
+                {expanded && (
+                  <div id={panelId} className="selectable flex flex-wrap gap-1 bg-subtle px-9 py-2">
+                    {m.attributes.map((a) => (
+                      <code key={a} className="rounded border border-line-subtle bg-surface px-1.5 font-mono text-[11px]">
+                        {a}
+                      </code>
+                    ))}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+          {mos.length === 0 && <li className="px-3 py-4 text-center text-[12px] text-faint">No MOs match.</li>}
+        </ul>
+      </div>
     </Panel>
   );
 }
@@ -959,49 +1321,51 @@ function LastJobCard({ job }: { job: { id: string; status?: string; summary?: Pa
   const app = useApp();
   const s = job.summary;
   return (
-    <Panel
-      title="Last parse"
-      icon={Play}
-      aside={
-        <Badge tone={job.status === "completed" ? "ok" : job.status === "failed" ? "danger" : job.status === "cancelled" ? "warn" : "live"}>
-          {job.status === "running" || !job.status ? <Spinner className="size-3" /> : null}
-          {job.status ?? "running"}
-        </Badge>
-      }
-    >
+    <Panel title="Last parse" icon={Play} aside={<StatusBadge status={asJobStatus(job.status)} />}>
       {job.error && <Banner className="m-3">{job.error}</Banner>}
       {!s && !job.error && (
         <div className="flex items-center gap-2 px-4 py-3 text-[12.5px] text-muted">
-          Running… <Button size="sm" variant="ghost" onClick={app.openJobs}>Show progress</Button>
+          <Spinner /> Running…
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={app.openJobs}>
+            Show progress
+          </Button>
         </div>
       )}
       {s && (
-        <div className="flex flex-col gap-2 p-3">
-          <div className="flex flex-wrap gap-3 text-[12px] text-muted">
-            <span>
-              <b className="text-fg">{formatNumber(s.total_rows)}</b> rows
-            </span>
-            <span>
-              <b className="text-fg">{s.mos.length}</b> MOs
-            </span>
-            <span>
-              <b className="text-fg">{s.files_processed}</b> files · {formatBytes(s.bytes_processed)}
-            </span>
-            {s.files_skipped.length > 0 && <span className="text-warn">{s.files_skipped.length} skipped</span>}
+        <div className="flex flex-col gap-3 p-3">
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            <Stat label="Rows" value={formatNumber(s.total_rows)} />
+            <Stat label="MOs" value={formatNumber(s.mos.length)} />
+            <Stat label="Files" value={formatNumber(s.files_processed)} />
+            <Stat label="Size" value={formatBytes(s.bytes_processed)} />
+            {s.files_skipped.length > 0 && (
+              <Stat
+                label="Skipped"
+                value={<span className="text-warn">{s.files_skipped.length}</span>}
+                title={s.files_skipped.join("\n")}
+              />
+            )}
           </div>
           {s.warnings.length > 0 && <Banner tone="warn">{s.warnings.slice(0, 4).join(" · ")}</Banner>}
-          <ul className="max-h-[240px] divide-y divide-line overflow-y-auto rounded-md border border-line">
+          <ul className="max-h-[240px] divide-y divide-line-subtle overflow-y-auto rounded-md border border-line">
             {s.mos.map((m) => (
-              <li key={m.mo_name} className="flex items-center gap-2 px-3 py-1.5 text-[12px]">
-                <span className="truncate font-medium">{m.mo_name}</span>
-                <span className="text-muted tabular-nums">{formatNumber(m.row_count)}</span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint" title={m.output_path ?? ""}>
+              <li
+                key={m.mo_name}
+                className="grid h-8 grid-cols-[minmax(0,1.2fr)_auto_minmax(0,1fr)_76px] items-center gap-3 pr-1 pl-3 text-[12px]"
+              >
+                <span className="truncate font-medium" title={m.mo_name}>
+                  {m.mo_name}
+                </span>
+                <span className="text-right text-muted tabular-nums">{formatNumber(m.row_count)}</span>
+                <span className="truncate font-mono text-[11px] text-faint" title={m.output_path ?? ""}>
                   {m.output_path ? baseName(m.output_path) : ""}
                 </span>
-                {m.table_name && (
-                  <Button size="sm" variant="ghost" onClick={() => app.navigate("explorer", { kind: "explorer-table", table: m.table_name! })}>
+                {m.table_name ? (
+                  <Button size="xs" variant="ghost" onClick={() => app.navigate("explorer", { kind: "explorer-table", table: m.table_name! })}>
                     <Table2 className="size-3.5" /> Explore
                   </Button>
+                ) : (
+                  <span />
                 )}
               </li>
             ))}
@@ -1016,7 +1380,7 @@ function LastJobCard({ job }: { job: { id: string; status?: string; summary?: Pa
 // Direct import
 // ============================================================================
 
-function DirectImport() {
+function DirectImport({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const app = useApp();
   const action = useAction();
   const [kind, setKind] = useState<"csv" | "parquet">("csv");
@@ -1031,6 +1395,8 @@ function DirectImport() {
   const [autoDetect, setAutoDetect] = useState(true);
   const [replace, setReplace] = useState(true);
   const [result, setResult] = useState<ImportSummary | null>(null);
+  const [showMeta, setShowMeta] = useState(false);
+  const metaId = useId();
 
   if (!app.project) {
     return (
@@ -1070,58 +1436,110 @@ function DirectImport() {
     if (r) {
       setResult(r);
       app.notify(`Imported ${formatNumber(r.rows_imported)} rows into ${r.table_name}`);
+      onDatasetsChanged();
     }
   };
+
+  const metaSet = [snapshotTag, vendor, moName].filter((v) => v.trim()).length;
 
   return (
     <div className="flex max-w-[860px] flex-col gap-5 px-6 py-5">
       <Panel title="Import a file into the project database" icon={Upload}>
-        <div className="flex flex-col gap-4 p-4">
-          <Segmented
-            value={kind}
-            onChange={(v) => {
-              setKind(v);
-              setResult(null);
-            }}
-            options={[
-              { value: "csv", label: "CSV / delimited text" },
-              { value: "parquet", label: "Parquet" },
-            ]}
-          />
-          <Field label="Source file">
-            <PathInput
-              value={path}
+        <div className="flex flex-col divide-y divide-line-subtle">
+          <section className="flex flex-col gap-3 px-4 py-3.5">
+            <SectionLabel>Source</SectionLabel>
+            <Segmented
+              aria-label="File type"
+              value={kind}
               onChange={(v) => {
-                setPath(v);
-                if (!tableTouched) setTableName(v ? tableNameFromPath(v) : "");
+                setKind(v);
+                setResult(null);
               }}
-              onBrowse={() => void choose()}
-              placeholder={kind === "csv" ? "/data/cells.csv" : "/data/cells.parquet"}
+              options={[
+                { value: "csv", label: "CSV / delimited text", icon: FileText },
+                { value: "parquet", label: "Parquet", icon: Columns3 },
+              ]}
+              className="self-start"
             />
-          </Field>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Table name">
-              <Input
-                mono
-                value={tableName}
-                onChange={(e) => {
-                  setTableName(e.target.value);
-                  setTableTouched(true);
+            <Field label="Source file">
+              <PathInput
+                value={path}
+                onChange={(v) => {
+                  setPath(v);
+                  if (!tableTouched) setTableName(v ? tableNameFromPath(v) : "");
                 }}
-                placeholder="auto from file name"
+                onBrowse={() => void choose()}
+                placeholder={kind === "csv" ? "/data/cells.csv" : "/data/cells.parquet"}
               />
             </Field>
-            <Field label="Snapshot tag">
-              <Input value={snapshotTag} onChange={(e) => setSnapshotTag(e.target.value)} placeholder="optional" />
-            </Field>
-            <Field label="Vendor">
-              <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="optional, e.g. Ericsson" />
-            </Field>
-            <Field label="MO name" hint="Recorded in the catalog (defaults to table)">
-              <Input value={moName} onChange={(e) => setMoName(e.target.value)} placeholder="optional" />
-            </Field>
-            {kind === "csv" && (
-              <Field label="Delimiter">
+          </section>
+
+          <section className="flex flex-col gap-3 px-4 py-3.5">
+            <SectionLabel>Destination</SectionLabel>
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+              <Field label="Table name" className="min-w-[220px] flex-1">
+                <Input
+                  mono
+                  value={tableName}
+                  onChange={(e) => {
+                    setTableName(e.target.value);
+                    setTableTouched(true);
+                  }}
+                  placeholder="auto from file name"
+                />
+              </Field>
+              {kind === "csv" && (
+                <Field label="If the table exists">
+                  <Segmented
+                    size="sm"
+                    aria-label="If the table exists"
+                    value={replace ? "replace" : "append"}
+                    onChange={(v) => setReplace(v === "replace")}
+                    options={[
+                      { value: "replace", label: "Replace" },
+                      { value: "append", label: "Append" },
+                    ]}
+                  />
+                </Field>
+              )}
+            </div>
+          </section>
+
+          <section className="flex flex-col">
+            <button
+              type="button"
+              aria-expanded={showMeta}
+              aria-controls={metaId}
+              onClick={() => setShowMeta((s) => !s)}
+              className="flex h-10 items-center gap-2 px-4 text-left transition-colors duration-[120ms] hover:bg-hover"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn("size-3.5 text-faint transition-transform duration-[160ms]", showMeta && "rotate-90")}
+              />
+              <SectionLabel>Catalog metadata</SectionLabel>
+              {metaSet > 0 && <Badge tone="accent">{metaSet} set</Badge>}
+              <span className="ml-auto text-[11.5px] text-faint">Optional</span>
+            </button>
+            {showMeta && (
+              <div id={metaId} className="grid grid-cols-1 gap-3 px-4 pt-1 pb-4 sm:grid-cols-3">
+                <Field label="Snapshot tag">
+                  <Input value={snapshotTag} onChange={(e) => setSnapshotTag(e.target.value)} placeholder="optional" />
+                </Field>
+                <Field label="Vendor">
+                  <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="e.g. Ericsson" />
+                </Field>
+                <Field label="MO name" hint="Defaults to the table name">
+                  <Input value={moName} onChange={(e) => setMoName(e.target.value)} placeholder="optional" />
+                </Field>
+              </div>
+            )}
+          </section>
+
+          {kind === "csv" && (
+            <section className="flex flex-col gap-3 px-4 py-3.5">
+              <SectionLabel>CSV parsing</SectionLabel>
+              <Field label="Delimiter" className="w-[200px]">
                 <Select value={delimiter} onChange={(e) => setDelimiter(e.target.value)}>
                   <option value="auto">Auto-detect</option>
                   <option value=",">Comma ,</option>
@@ -1131,30 +1549,30 @@ function DirectImport() {
                   <option value=" ">Space</option>
                 </Select>
               </Field>
-            )}
-          </div>
-          {kind === "csv" && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Toggle checked={header} onChange={setHeader} label="First row is header" />
-              <Toggle checked={autoDetect} onChange={setAutoDetect} label="Infer column types" hint="Off loads every column as text" />
-              <Field label="If the table exists">
-                <Segmented
-                  size="sm"
-                  value={replace ? "replace" : "append"}
-                  onChange={(v) => setReplace(v === "replace")}
-                  options={[
-                    { value: "replace", label: "Replace" },
-                    { value: "append", label: "Append" },
-                  ]}
+              <div className="flex flex-col divide-y divide-line-subtle rounded-md bg-subtle">
+                <Switch layout="row" className="px-3 py-2.5" checked={header} onChange={setHeader} label="First row is header" />
+                <Switch
+                  layout="row"
+                  className="px-3 py-2.5"
+                  checked={autoDetect}
+                  onChange={setAutoDetect}
+                  label="Infer column types"
+                  hint="Off loads every column as text"
                 />
-              </Field>
-            </div>
+              </div>
+            </section>
           )}
-          {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
-          <div className="flex justify-end">
-            <Button variant="primary" disabled={!path.trim() || action.isBusy()} onClick={() => void run()}>
-              {action.isBusy() ? <Spinner /> : <Upload className="size-3.5" />} Import
-            </Button>
+
+          <div className="flex flex-col gap-2 bg-subtle/50 px-4 py-3">
+            {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
+            <div className="flex items-center gap-3">
+              <span className="min-w-0 truncate font-mono text-[11.5px] text-muted">
+                {path.trim() ? `→ ${tableName.trim() || tableNameFromPath(path)}` : "Choose a source file"}
+              </span>
+              <Button variant="primary" className="ml-auto" disabled={!path.trim() || action.isBusy()} onClick={() => void run()}>
+                {action.isBusy() ? <Spinner /> : <Upload className="size-3.5" />} Import
+              </Button>
+            </div>
           </div>
         </div>
       </Panel>
@@ -1205,7 +1623,10 @@ function DatasetsTab({ onCount }: { onCount: (n: number) => void }) {
   const action = useAction();
   const [rows, setRows] = useState<DatasetInfo[] | null>(null);
   const [q, setQ] = useState("");
-  const [dropTables, setDropTables] = useState(true);
+  // Armed removal: which dataset is awaiting confirmation, and whether the
+  // DuckDB table is dropped along with the catalog entry.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [dropTable, setDropTable] = useState(true);
 
   const load = useCallback(async () => {
     if (!app.project) return;
@@ -1226,94 +1647,157 @@ function DatasetsTab({ onCount }: { onCount: (n: number) => void }) {
     );
   }
 
-  const filtered = (rows ?? []).filter((d) =>
+  const all = rows ?? [];
+  const filtered = all.filter((d) =>
     `${d.table_name} ${d.mo_name} ${d.vendor ?? ""} ${d.snapshot_tag ?? ""}`.toLowerCase().includes(q.toLowerCase()),
   );
+  const totalRows = all.reduce((a, d) => a + d.row_count, 0);
+  const snapshots = new Set(all.map((d) => d.snapshot_tag).filter(Boolean)).size;
+  const missing = all.filter((d) => !d.table_exists).length;
 
-  const remove = async (d: DatasetInfo) => {
-    const ok = await action.run("delete", () => api.deleteDataset(d.table_name, dropTables));
+  const remove = async (d: DatasetInfo, drop: boolean) => {
+    const ok = await action.run("delete", () => api.deleteDataset(d.table_name, drop));
     if (ok !== undefined) {
-      app.notify(`Removed ${d.table_name}${dropTables ? " (table dropped)" : " from catalog"}`);
+      setConfirming(null);
+      app.notify(`Removed ${d.table_name}${drop ? " (table dropped)" : " from catalog"}`);
       void load();
     }
   };
 
+  const arm = (d: DatasetInfo) => {
+    setDropTable(d.table_exists);
+    setConfirming(d.id);
+  };
+
   return (
-    <div className="flex flex-col gap-3 px-6 py-5">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-3 px-6 py-5">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <div className="relative w-72">
-          <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search table, MO, vendor, snapshot" className="w-full pl-8" />
+          <Search aria-hidden className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search table, MO, vendor, snapshot"
+            aria-label="Search datasets"
+            className="w-full pl-8"
+          />
         </div>
-        <Toggle checked={dropTables} onChange={setDropTables} label="Delete also drops the DuckDB table" className="ml-2" />
+        {rows && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <Stat label="Datasets" value={formatNumber(all.length)} />
+            <Stat label="Rows" value={formatNumber(totalRows)} />
+            <Stat label="Snapshots" value={formatNumber(snapshots)} />
+            {missing > 0 && <Stat label="Missing" value={<span className="text-warn">{missing}</span>} />}
+          </div>
+        )}
         <Button size="md" className="ml-auto" onClick={() => void load()} disabled={action.isBusy("load")}>
           {action.isBusy("load") ? <Spinner /> : <RefreshCw className="size-3.5" />} Refresh
         </Button>
       </div>
       {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
-      <div className="overflow-hidden rounded-lg border border-line bg-panel">
-        <table className="w-full text-left text-[12.5px]">
-          <thead className="border-b border-line bg-subtle text-[11px] text-muted">
+      {rows && filtered.length > 0 && (
+        <DataTable className="min-h-0">
+          <thead>
             <tr>
-              <th className="px-3 py-2 font-medium">Table</th>
-              <th className="px-3 py-2 font-medium">MO</th>
-              <th className="px-3 py-2 font-medium">Vendor</th>
-              <th className="px-3 py-2 font-medium">Snapshot</th>
-              <th className="px-3 py-2 text-right font-medium">Rows</th>
-              <th className="px-3 py-2 text-right font-medium">Cols</th>
-              <th className="px-3 py-2 font-medium">Imported</th>
-              <th className="w-[170px] px-3 py-2" />
+              <th>Table</th>
+              <th>MO</th>
+              <th>Vendor</th>
+              <th>Snapshot</th>
+              <th className="text-right">Rows</th>
+              <th className="text-right">Cols</th>
+              <th>Imported</th>
+              <th className="w-[120px]">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line">
-            {filtered.map((d) => (
-              <tr key={d.id} className="group hover:bg-hover/50">
-                <td className="selectable px-3 py-1.5 font-mono text-[12px]">
-                  {d.table_name}
-                  {!d.table_exists && (
-                    <Badge tone="warn" className="ml-2">
-                      missing
-                    </Badge>
-                  )}
-                </td>
-                <td className="px-3 py-1.5">{d.mo_name}</td>
-                <td className="px-3 py-1.5 text-muted">{d.vendor ?? "—"}</td>
-                <td className="px-3 py-1.5">{d.snapshot_tag ? <Badge tone="accent">{d.snapshot_tag}</Badge> : <span className="text-faint">—</span>}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(d.row_count)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(d.column_count)}</td>
-                <td className="px-3 py-1.5 text-muted" title={d.source_files.join("\n")}>
-                  {formatDateTime(d.imported_at)}
-                </td>
-                <td className="px-3 py-1.5">
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!d.table_exists}
-                      onClick={() => app.navigate("explorer", { kind: "explorer-table", table: d.table_name })}
+          <tbody>
+            {filtered.map((d) =>
+              confirming === d.id ? (
+                <tr key={d.id} className="bg-danger-soft">
+                  <td colSpan={8} className="py-2">
+                    <div
+                      className="flex flex-wrap items-center gap-x-4 gap-y-2"
+                      onKeyDown={(e) => e.key === "Escape" && setConfirming(null)}
                     >
-                      <Table2 className="size-3.5" /> Explore
-                    </Button>
-                    <ConfirmButton size="icon" onConfirm={() => void remove(d)} title="Delete dataset">
-                      <Trash2 className="size-3.5" />
-                    </ConfirmButton>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                      <span className="text-[12.5px] text-fg">
+                        Remove <code className="font-mono">{d.table_name}</code> from the catalog?
+                      </span>
+                      <Checkbox
+                        checked={dropTable}
+                        onChange={setDropTable}
+                        disabled={!d.table_exists}
+                        label="Also drop the DuckDB table"
+                      />
+                      <div className="ml-auto flex items-center gap-1.5">
+                        <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          autoFocus
+                          disabled={action.isBusy("delete")}
+                          onClick={() => void remove(d, dropTable && d.table_exists)}
+                        >
+                          {action.isBusy("delete") ? <Spinner /> : <Trash2 className="size-3.5" />}
+                          {dropTable && d.table_exists ? "Remove & drop table" : "Remove"}
+                        </Button>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                <tr key={d.id} className="group">
+                  <td className="selectable font-mono text-[12px]">
+                    <span className="flex items-center gap-2">
+                      <span className="truncate">{d.table_name}</span>
+                      {!d.table_exists && <Badge tone="warn">missing</Badge>}
+                    </span>
+                  </td>
+                  <td>{d.mo_name}</td>
+                  <td className="text-muted">{d.vendor ?? "—"}</td>
+                  <td>{d.snapshot_tag ? <Badge tone="accent">{d.snapshot_tag}</Badge> : <span className="text-faint">—</span>}</td>
+                  <td className="text-right tabular-nums">{formatNumber(d.row_count)}</td>
+                  <td className="text-right tabular-nums">{formatNumber(d.column_count)}</td>
+                  <td className="whitespace-nowrap text-muted" title={d.source_files.join("\n")}>
+                    {formatDateTime(d.imported_at)}
+                  </td>
+                  <td>
+                    <div className="flex items-center justify-end gap-0.5">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={!d.table_exists}
+                        onClick={() => app.navigate("explorer", { kind: "explorer-table", table: d.table_name })}
+                      >
+                        <Table2 className="size-3.5" /> Explore
+                      </Button>
+                      <RowActions>
+                        <IconButton size="xs" label={`Remove ${d.table_name}`} onClick={() => arm(d)}>
+                          <Trash2 className="size-3.5" />
+                        </IconButton>
+                      </RowActions>
+                    </div>
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
-        </table>
-        {rows && filtered.length === 0 && (
+        </DataTable>
+      )}
+      {rows && filtered.length === 0 && (
+        <div className="rounded-[var(--radius-panel)] border border-line bg-surface">
           <EmptyState icon={Layers} title={rows.length === 0 ? "No datasets yet" : "No matches"}>
             {rows.length === 0 ? "Parse a dump with DuckDB output or import a CSV/Parquet file to populate the project." : "Try a different search."}
           </EmptyState>
-        )}
-        {!rows && action.isBusy("load") && (
-          <div className="flex items-center justify-center gap-2 p-8 text-muted">
-            <Spinner /> Loading…
-          </div>
-        )}
-      </div>
+        </div>
+      )}
+      {!rows && action.isBusy("load") && (
+        <div className="flex items-center justify-center gap-2 p-8 text-muted">
+          <Spinner /> Loading…
+        </div>
+      )}
     </div>
   );
 }

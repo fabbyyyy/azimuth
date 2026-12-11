@@ -1,8 +1,14 @@
 import {
+  ArrowDown,
+  ArrowUp,
   BarChart3,
   ChevronDown,
+  Columns3,
+  Download,
   FileChartColumn,
   FileDown,
+  FileJson,
+  FileSpreadsheet,
   Folder,
   FolderPlus,
   Gauge,
@@ -20,11 +26,30 @@ import { CodeEditor } from "@/components/CodeEditor";
 import { DataGrid } from "@/components/DataGrid";
 import { EChart } from "@/components/EChart";
 import { ModuleLayout } from "@/components/ModuleShell";
-import { Button } from "@/components/ui/Button";
-import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, ListInput, Segmented, Select, Spinner, Textarea, Toggle } from "@/components/ui/controls";
+import { Button, IconButton } from "@/components/ui/Button";
+import {
+  Badge,
+  Banner,
+  Checkbox,
+  ConfirmButton,
+  EmptyState,
+  Field,
+  Input,
+  KpiCard,
+  ListInput,
+  Menu,
+  RowActions,
+  SectionLabel,
+  Segmented,
+  Select,
+  Spinner,
+  Splitter,
+  Switch,
+  Textarea,
+  useSplitterSize,
+} from "@/components/ui/controls";
 import { Modal } from "@/components/ui/Modal";
 import { useAction } from "@/hooks/useAction";
-import { useDismiss } from "@/hooks/useDismiss";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -58,7 +83,7 @@ const newWidgetId = () => `w_${Math.random().toString(36).slice(2, 8)}`;
 
 export function ReportsView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.reports} requireProject projectWhat="reports and dashboards">
+    <ModuleLayout module={MODULE_BY_ID.reports} compact requireProject projectWhat="reports and dashboards">
       <Reports />
     </ModuleLayout>
   );
@@ -76,6 +101,8 @@ function Reports() {
   const [newCat, setNewCat] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ report: Report | null } | null>(null);
+  const [sidebarW, setSidebarW] = useSplitterSize("azimuth.reports.sidebarW", 270, 200, 420);
+  const [catH, setCatH] = useSplitterSize("azimuth.reports.categoriesH", 200, 72, 480);
 
   const load = useCallback(async () => {
     const r = await action.run("load", () =>
@@ -133,17 +160,17 @@ function Reports() {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-[270px] shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex items-center gap-1 border-b border-line px-3 py-2">
-          <span className="flex-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Categories</span>
-          <Button size="icon" variant="ghost" onClick={() => setNewCat("")} title="New category" aria-label="New category">
+      <aside style={{ width: sidebarW }} className="flex shrink-0 flex-col bg-panel">
+        <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-line-subtle pr-1.5 pl-3">
+          <SectionLabel className="flex-1">Categories</SectionLabel>
+          <IconButton label="New category" onClick={() => setNewCat("")}>
             <FolderPlus className="size-3.5" />
-          </Button>
-          <Button size="icon" variant="ghost" onClick={() => void load()} title="Refresh" aria-label="Refresh">
+          </IconButton>
+          <IconButton label="Refresh" onClick={() => void load()}>
             {action.isBusy("load") ? <Spinner /> : <RefreshCw className="size-3.5" />}
-          </Button>
+          </IconButton>
         </div>
-        <div className="flex flex-col gap-0.5 p-1.5">
+        <nav aria-label="Report categories" style={{ height: catH }} className="flex shrink-0 flex-col gap-0.5 overflow-y-auto p-1.5">
           <CategoryRow label="All reports" count={total} active={categoryId === null} onClick={() => setCategoryId(null)} />
           {categories.map((c) =>
             renaming === c.id ? (
@@ -161,34 +188,42 @@ function Reports() {
             ),
           )}
           {newCat !== null && <InlineInput initial="" placeholder="Category name" onSubmit={(v) => void createCategory(v)} onCancel={() => setNewCat(null)} />}
-        </div>
-        <div className="flex items-center gap-1 border-y border-line px-3 py-2">
-          <span className="flex-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Reports</span>
-          <Button size="sm" variant="primary" onClick={() => setEditor({ report: null })}>
+        </nav>
+        <Splitter orientation="horizontal" value={catH} onChange={setCatH} min={72} max={480} aria-label="Resize categories list" />
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line-subtle pr-1.5 pl-3">
+          <SectionLabel className="flex-1">Reports</SectionLabel>
+          <Button size="xs" variant="primary" onClick={() => setEditor({ report: null })}>
             <Plus className="size-3.5" /> New
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <nav aria-label="Reports" className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {reports.map((r) => {
             const Icon = TYPE_META[r.report_type].icon;
+            const isActive = selectedId === r.id;
             return (
               <button
                 key={r.id}
                 type="button"
+                aria-current={isActive ? "true" : undefined}
                 onClick={() => setSelectedId(r.id)}
-                className={cn("flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left", selectedId === r.id ? "bg-hover" : "hover:bg-hover/60")}
+                className={cn(
+                  "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left transition-colors duration-[120ms]",
+                  isActive ? "bg-active font-medium text-fg" : "hover:bg-hover",
+                )}
               >
-                <Icon className={cn("size-3.5 shrink-0", selectedId === r.id ? "text-accent" : "text-faint")} />
-                <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="text-[10.5px] text-faint">{TYPE_META[r.report_type].label}</span>
+                <Icon aria-hidden className={cn("size-3.5 shrink-0", isActive ? "text-accent" : "text-faint")} />
+                <span className="min-w-0 flex-1 truncate text-[12.5px]">{r.name}</span>
+                <span className="shrink-0 text-[10.5px] font-normal text-faint">{TYPE_META[r.report_type].label}</span>
               </button>
             );
           })}
           {reports.length === 0 && !action.isBusy("load") && (
             <div className="px-3 py-6 text-center text-[12px] text-faint">No reports {categoryId ? "in this category" : "yet"}.</div>
           )}
-        </div>
+        </nav>
       </aside>
+
+      <Splitter orientation="vertical" value={sidebarW} onChange={setSidebarW} min={200} max={420} aria-label="Resize reports sidebar" />
 
       <div className="flex min-w-0 flex-1 flex-col">
         {action.error && <Banner className="mx-4 mt-3" onClose={() => action.setError(null)}>{action.error}</Banner>}
@@ -243,24 +278,36 @@ function CategoryRow({
   onDelete?: () => void;
 }) {
   return (
-    <div className={cn("group flex h-7 items-center gap-2 rounded-md px-2", active ? "bg-hover" : "hover:bg-hover/60")}>
-      <button type="button" onClick={onClick} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <Folder className={cn("size-3.5 shrink-0", active ? "text-accent" : "text-faint")} />
-        <span className="truncate text-[12.5px]">{label}</span>
+    <div
+      className={cn(
+        "group flex h-7 shrink-0 items-center gap-1 rounded-md pr-1.5 pl-2 transition-colors duration-[120ms]",
+        active ? "bg-active" : "hover:bg-hover",
+      )}
+    >
+      <button
+        type="button"
+        aria-current={active ? "true" : undefined}
+        onClick={onClick}
+        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        <Folder aria-hidden className={cn("size-3.5 shrink-0", active ? "text-accent" : "text-faint")} />
+        <span className={cn("truncate text-[12.5px]", active && "font-medium")}>{label}</span>
       </button>
-      {onRename && (
-        <button type="button" onClick={onRename} className="hidden size-5 items-center justify-center rounded text-faint group-hover:flex hover:text-fg" aria-label={`Rename ${label}`}>
-          <Pencil className="size-3" />
-        </button>
+      {(onRename || onDelete) && (
+        <RowActions>
+          {onRename && (
+            <IconButton size="xs" label={`Rename ${label}`} onClick={onRename}>
+              <Pencil className="size-3" />
+            </IconButton>
+          )}
+          {onDelete && (
+            <ConfirmButton size="icon-xs" onConfirm={onDelete} confirmLabel="Delete?" title={`Delete ${label}`}>
+              <Trash2 className="size-3" />
+            </ConfirmButton>
+          )}
+        </RowActions>
       )}
-      {onDelete && (
-        <span className="hidden group-hover:flex">
-          <ConfirmButton size="icon" className="h-5 w-5" onConfirm={onDelete} confirmLabel="Del?" title={`Delete ${label}`}>
-            <Trash2 className="size-3" />
-          </ConfirmButton>
-        </span>
-      )}
-      <span className="text-[11px] text-faint tabular-nums">{count}</span>
+      <span className="min-w-5 text-right text-[11px] text-faint tabular-nums">{count}</span>
     </div>
   );
 }
@@ -289,8 +336,6 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
   const action = useAction();
   const exportAction = useAction();
   const [run, setRun] = useState<ReportRunResult | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
-  const exportMenuRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
   const [showData, setShowData] = useState(false);
   // Dashboards combine several result sets, which cannot go into one Parquet file.
   const exportFormats: SqlExportFormat[] = (["xlsx", "csv", "parquet", "json"] as SqlExportFormat[]).filter(
@@ -304,7 +349,6 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
   useEffect(() => void execute(), [execute]);
 
   const doExport = async (format: SqlExportFormat) => {
-    setExportOpen(false);
     const path = await pickSavePath({
       title: `Export ${report.name}`,
       defaultPath: `${report.name.replace(/[^\w-]+/g, "_")}.${format}`,
@@ -319,41 +363,46 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
-        <div className="flex size-8 items-center justify-center rounded-lg bg-accent-soft text-accent">
-          <Icon className="size-4" />
+      <div role="toolbar" aria-label="Report actions" className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line-subtle bg-surface px-5 py-2">
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-accent-soft text-accent">
+          <Icon aria-hidden className="size-3.5" />
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-[14px] font-semibold">{report.name}</h2>
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <h2 className="shrink-0 truncate text-[13.5px] font-semibold" title={report.name}>
+            {report.name}
+          </h2>
+          <span className="flex shrink-0 items-center gap-1 self-center">
             <Badge>{TYPE_META[report.report_type].label}</Badge>
             {category && <Badge tone="accent">{category.name}</Badge>}
-          </div>
-          <p className="truncate text-[12px] text-muted">{report.description || `Updated ${formatDateTime(report.updated_at)}`}</p>
+          </span>
+          <p className="min-w-0 truncate text-[12px] text-muted" title={report.description ?? undefined}>
+            {report.description || `Updated ${formatDateTime(report.updated_at)}`}
+          </p>
         </div>
-        <div className="flex items-center gap-1.5">
-          {run && <span className="text-[11.5px] text-faint">{run.duration_ms} ms</span>}
-          <Button size="sm" variant="ghost" onClick={onEdit}>
-            <Pencil className="size-3.5" /> Edit
-          </Button>
-          <Button size="sm" onClick={() => void execute()} disabled={action.isBusy()}>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {run && <span className="text-[11px] text-faint tabular-nums">{run.duration_ms} ms</span>}
+          <Button size="sm" variant="primary" onClick={() => void execute()} disabled={action.isBusy()}>
             {action.isBusy() ? <Spinner /> : <Play className="size-3.5" />} Run
           </Button>
-          <div className="relative" ref={exportMenuRef}>
-            <Button size="sm" onClick={() => setExportOpen((o) => !o)} disabled={exportAction.isBusy()}>
-              {exportAction.isBusy() ? <Spinner /> : <FileDown className="size-3.5" />} Export <ChevronDown className="size-3" />
-            </Button>
-            {exportOpen && (
-              <div className="animate-pop-in absolute top-8 right-0 z-30 w-40 rounded-lg border border-line bg-elevated p-1 shadow-pop">
-                {exportFormats.map((f) => (
-                  <button key={f} type="button" onClick={() => void doExport(f)} className="flex w-full rounded px-2.5 py-1.5 text-left text-[12.5px] hover:bg-hover">
-                    {f === "xlsx" ? "Excel (.xlsx)" : f.toUpperCase()}
-                  </button>
-                ))}
-              </div>
+          <Menu
+            align="end"
+            trigger={(p) => (
+              <Button size="sm" {...p} disabled={exportAction.isBusy()}>
+                {exportAction.isBusy() ? <Spinner /> : <Download className="size-3.5" />} Export
+                <ChevronDown aria-hidden className="size-3 text-faint" />
+              </Button>
             )}
-          </div>
-          <ConfirmButton size="icon" onConfirm={onDelete} title="Delete report">
+            items={exportFormats.map((f) => ({
+              label: EXPORT_LABEL[f] ?? f.toUpperCase(),
+              icon: EXPORT_ICON[f] ?? FileDown,
+              onSelect: () => void doExport(f),
+            }))}
+          />
+          <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+          <IconButton label="Edit report" onClick={onEdit}>
+            <Pencil className="size-3.5" />
+          </IconButton>
+          <ConfirmButton size="icon" onConfirm={onDelete} confirmLabel="Delete?" title="Delete report">
             <Trash2 className="size-3.5" />
           </ConfirmButton>
         </div>
@@ -380,7 +429,7 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
             </div>
             <div className="flex items-center gap-2">
               <ResultMeta result={run.result} />
-              <Toggle checked={showData} onChange={setShowData} label="Show data" className="ml-auto" />
+              <Switch checked={showData} onChange={setShowData} label="Show data" className="ml-auto" />
             </div>
             {showData && <ReportTable result={run.result} config={null} className="h-[320px]" />}
           </div>
@@ -406,8 +455,9 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
 function ResultMeta({ result }: { result: SqlQueryResult }) {
   return (
     <div className="mb-2 flex items-center gap-3 text-[12px] text-muted">
-      <span>
-        <b className="text-fg">{formatNumber(result.row_count)}</b> rows · {result.columns.length} columns
+      <span className="tabular-nums">
+        <span className="font-medium text-fg">{formatNumber(result.row_count)}</span> rows ·{" "}
+        <span className="font-medium text-fg">{result.columns.length}</span> columns
       </span>
       {result.truncated && <Badge tone="warn">truncated — export for all rows</Badge>}
     </div>
@@ -456,26 +506,32 @@ function kpiText(v: Json | null): string {
 function WidgetView({ widget, isDark }: { widget: WidgetResult; isDark: boolean }) {
   const span = SPAN[Math.min(12, Math.max(1, widget.grid.w))] ?? "col-span-12 md:col-span-6";
   if (widget.kind === "kpi") {
+    const text = kpiText(widget.kpi_value);
     return (
-      <div className={cn(span, "flex flex-col justify-center gap-1 rounded-lg border border-line bg-panel px-4 py-3")}>
-        <span className="flex items-center gap-1.5 truncate text-[12px] text-muted">
-          <Gauge className="size-3.5 text-accent" /> {widget.title}
-        </span>
-        {widget.error ? (
-          <span className="text-[12px] text-danger">{widget.error}</span>
-        ) : (
-          <span className="truncate text-[26px] font-semibold tracking-tight tabular-nums">
-            {kpiText(widget.kpi_value)}
-            {widget.unit && <span className="ml-1 text-[14px] font-medium text-muted">{widget.unit}</span>}
-          </span>
-        )}
-      </div>
+      <KpiCard
+        size="lg"
+        icon={Gauge}
+        label={widget.title}
+        className={cn(span, "justify-center")}
+        tone={widget.error ? "danger" : undefined}
+        title={widget.error ?? (widget.unit ? `${text} ${widget.unit}` : text)}
+        value={
+          widget.error ? (
+            <span className="text-[12px] font-normal tracking-normal whitespace-normal text-danger">{widget.error}</span>
+          ) : (
+            <>
+              {text}
+              {widget.unit && <span className="ml-1 text-[14px] font-medium text-muted">{widget.unit}</span>}
+            </>
+          )
+        }
+      />
     );
   }
   const height = ROW_H[widget.grid.h] ?? (widget.grid.h > 6 ? "h-[520px]" : "h-[280px]");
   return (
-    <div className={cn(span, "flex flex-col overflow-hidden rounded-lg border border-line bg-panel")}>
-      <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+    <div className={cn(span, "flex flex-col overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface shadow-panel")}>
+      <div className="flex h-9 items-center gap-2 border-b border-line-subtle px-3">
         {widget.kind === "chart" ? <BarChart3 className="size-3.5 text-accent" /> : <Table2 className="size-3.5 text-accent" />}
         <span className="truncate text-[12.5px] font-medium">{widget.title}</span>
         {widget.result && <span className="ml-auto text-[11px] text-faint">{formatNumber(widget.result.row_count)} rows</span>}
@@ -704,29 +760,43 @@ function ChartFields({ chart, onChange, columns }: { chart: ChartConfig; onChang
         <Field label="Title" className="min-w-[220px] flex-1">
           <Input value={chart.title ?? ""} onChange={(e) => set({ title: e.target.value || null })} placeholder="optional" />
         </Field>
-        <Toggle checked={chart.stacked} onChange={(v) => set({ stacked: v })} label="Stacked" className="mb-1.5" />
+        <Switch checked={chart.stacked} onChange={(v) => set({ stacked: v })} label="Stacked" className="mb-1.5" />
       </div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Field label={chart.chart_type === "pie" ? "Label column" : "X column"}>{colInput(chart.x_column, (v) => set({ x_column: v }), "X column")}</Field>
-        <Field label={chart.chart_type === "pie" ? "Value column" : "Y column(s)"} hint={columns.length ? "Hold ⌘/Ctrl to pick several" : "Comma-separated"}>
-          {columns.length ? (
-            <select
-              multiple
-              value={chart.y_columns}
-              onChange={(e) => set({ y_columns: [...e.target.selectedOptions].map((o) => o.value) })}
-              className="h-20 rounded-md border border-line bg-panel px-1 font-mono text-[12px] outline-none focus:border-accent"
-              aria-label="Y columns"
-            >
-              {columns.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          ) : (
+        {columns.length ? (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-[11.5px] leading-none font-medium text-muted">
+              {chart.chart_type === "pie" ? "Value column" : "Y column(s)"}
+              {chart.y_columns.length > 0 && <span className="ml-1.5 text-faint tabular-nums">{chart.y_columns.length} selected</span>}
+            </span>
+            <div role="group" aria-label="Y columns" className="flex max-h-[96px] flex-wrap gap-1.5 overflow-y-auto">
+              {columns.map((c) => {
+                const on = chart.y_columns.includes(c);
+                return (
+                  <span
+                    key={c}
+                    className={cn(
+                      "inline-flex h-7 max-w-full items-center rounded-full border pr-2.5 pl-2 transition-colors duration-[120ms]",
+                      on ? "border-accent/50 bg-accent-soft" : "border-line hover:bg-hover",
+                    )}
+                  >
+                    <Checkbox
+                      checked={on}
+                      onChange={(v) => set({ y_columns: columns.filter((x) => (x === c ? v : chart.y_columns.includes(x))) })}
+                      label={<span className="truncate font-mono text-[11.5px]">{c}</span>}
+                      className="min-w-0 items-center [&_.checkbox]:mt-0"
+                    />
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <Field label={chart.chart_type === "pie" ? "Value column" : "Y column(s)"} hint="Comma-separated">
             <ListInput value={chart.y_columns} onChange={(y_columns) => set({ y_columns })} placeholder="value" aria-label="Y columns" />
-          )}
-        </Field>
+          </Field>
+        )}
         <Field label="Series column" hint="Splits the first Y column into one series per value">
           {colInput(chart.series_column ?? "", (v) => set({ series_column: v || null }), "Series column", true)}
         </Field>
@@ -736,13 +806,39 @@ function ChartFields({ chart, onChange, columns }: { chart: ChartConfig; onChang
   );
 }
 
-const WIDTHS = [
-  { value: "3", label: "¼" },
-  { value: "4", label: "⅓" },
-  { value: "6", label: "½" },
-  { value: "8", label: "⅔" },
-  { value: "12", label: "Full" },
-];
+const WIDTH_LABEL: Record<number, string> = { 3: "¼", 4: "⅓", 6: "½", 8: "⅔", 9: "¾", 12: "Full" };
+const BASE_WIDTHS = [3, 6, 9, 12];
+
+/** Width choices; a non-standard stored width stays selectable. */
+const widthOptions = (current: number) =>
+  [...new Set([...BASE_WIDTHS, current])]
+    .filter((w) => w >= 1 && w <= 12)
+    .sort((a, b) => a - b)
+    .map((w) => ({
+      value: String(w),
+      title: w === 12 ? "Full width" : `${Math.round((w / 12) * 100)}% width`,
+      label: (
+        <span className="flex items-center gap-1">
+          <span aria-hidden className="relative h-1.5 w-3 overflow-hidden rounded-[2px] bg-current/20">
+            <span className="absolute inset-y-0 left-0 bg-current" style={{ width: `${(w / 12) * 100}%` }} />
+          </span>
+          {WIDTH_LABEL[w] ?? `${w}/12`}
+        </span>
+      ),
+    }));
+
+const EXPORT_LABEL: Partial<Record<SqlExportFormat, string>> = {
+  xlsx: "Excel (.xlsx)",
+  csv: "CSV",
+  parquet: "Parquet",
+  json: "JSON",
+};
+const EXPORT_ICON: Partial<Record<SqlExportFormat, typeof FileDown>> = {
+  xlsx: FileSpreadsheet,
+  csv: FileDown,
+  parquet: Columns3,
+  json: FileJson,
+};
 
 function WidgetsEditor({ widgets, onChange }: { widgets: DashboardWidget[]; onChange: (w: DashboardWidget[]) => void }) {
   const app = useApp();
@@ -805,12 +901,18 @@ function WidgetsEditor({ widgets, onChange }: { widgets: DashboardWidget[]; onCh
       {widgets.map((w, i) => {
         const pv = previews[w.id];
         return (
-          <div key={w.id} className="flex flex-col gap-2 rounded-lg border border-line p-3">
+          <div key={w.id} className="flex flex-col gap-2 rounded-[var(--radius-panel)] border border-line bg-surface p-3">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">{w.kind.toUpperCase()}</Badge>
               <Input value={w.title} onChange={(e) => upd(i, { title: e.target.value })} className="h-7 min-w-[180px] flex-1" aria-label="Widget title" />
               {w.kind === "kpi" && <Input value={w.unit ?? ""} onChange={(e) => upd(i, { unit: e.target.value || null })} placeholder="unit" className="h-7 w-20" aria-label="Unit" />}
-              <Segmented size="sm" value={String(w.grid.w)} onChange={(v) => upd(i, { grid: { ...w.grid, w: Number(v) } })} options={WIDTHS} />
+              <Segmented
+                size="sm"
+                aria-label="Widget width"
+                value={String(w.grid.w)}
+                onChange={(v) => upd(i, { grid: { ...w.grid, w: Number(v) } })}
+                options={widthOptions(w.grid.w)}
+              />
               {w.kind !== "kpi" && (
                 <Select value={w.grid.h} onChange={(e) => upd(i, { grid: { ...w.grid, h: Number(e.target.value) } })} className="h-7 w-[92px]" aria-label="Height">
                   <option value={3}>Short</option>
@@ -819,15 +921,21 @@ function WidgetsEditor({ widgets, onChange }: { widgets: DashboardWidget[]; onCh
                   <option value={8}>X-tall</option>
                 </Select>
               )}
-              <Button size="icon" variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">
-                ↑
-              </Button>
-              <Button size="icon" variant="ghost" onClick={() => move(i, 1)} disabled={i === widgets.length - 1} aria-label="Move down">
-                ↓
-              </Button>
-              <Button size="icon" variant="danger" onClick={() => onChange(widgets.filter((_, k) => k !== i))} aria-label="Remove widget">
-                <Trash2 className="size-3.5" />
-              </Button>
+              <div className="flex items-center gap-0.5">
+                <IconButton label={`Move ${w.title || "widget"} up`} onClick={() => move(i, -1)} disabled={i === 0}>
+                  <ArrowUp className="size-3.5" />
+                </IconButton>
+                <IconButton label={`Move ${w.title || "widget"} down`} onClick={() => move(i, 1)} disabled={i === widgets.length - 1}>
+                  <ArrowDown className="size-3.5" />
+                </IconButton>
+                <IconButton
+                  label={`Remove ${w.title || "widget"}`}
+                  className="hover:text-danger"
+                  onClick={() => onChange(widgets.filter((_, k) => k !== i))}
+                >
+                  <Trash2 className="size-3.5" />
+                </IconButton>
+              </div>
             </div>
             <div className="h-[96px] overflow-hidden rounded-md border border-line">
               <CodeEditor value={w.sql_query} onChange={(v) => upd(i, { sql_query: v })} language="sql" isDark={app.isDark} onRun={() => void preview(w)} />

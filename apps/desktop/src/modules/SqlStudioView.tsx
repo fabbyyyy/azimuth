@@ -1,9 +1,13 @@
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Columns3,
   Database,
+  Download,
   FileDown,
+  FileJson,
+  FileSpreadsheet,
   History,
   PanelLeftClose,
   PanelLeftOpen,
@@ -18,14 +22,31 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CodeEditor, type CodeEditorHandle } from "@/components/CodeEditor";
 import { DataGrid } from "@/components/DataGrid";
 import { ModuleLayout } from "@/components/ModuleShell";
-import { Button } from "@/components/ui/Button";
-import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, ListInput, Segmented, Select, Spinner, Toggle } from "@/components/ui/controls";
+import { Button, IconButton } from "@/components/ui/Button";
+import {
+  Badge,
+  Banner,
+  ConfirmButton,
+  EmptyState,
+  Field,
+  Input,
+  ListInput,
+  Menu,
+  RowActions,
+  SectionLabel,
+  Segmented,
+  SegmentedTabs,
+  Select,
+  Spinner,
+  Splitter,
+  Switch,
+  useSplitterSize,
+} from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
-import { useDismiss } from "@/hooks/useDismiss";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -48,11 +69,14 @@ interface QueryTab {
   sql: string;
 }
 
+type Mode = "editor" | "visual";
+
 const newId = () => Math.random().toString(36).slice(2, 10);
 const MAX_ROWS = [1000, 10000, 50000, 200000];
+const MODE_ID = "sql-mode";
 
 export function SqlStudioView() {
-  const [mode, setMode] = usePersistentState<"editor" | "visual">("azimuth.sql.mode", "editor");
+  const [mode, setMode] = usePersistentState<Mode>("azimuth.sql.mode", "editor");
   const [schema, setSchema] = useState<AutocompleteSchema | null>(null);
   const [tabs, setTabs] = usePersistentState<QueryTab[]>("azimuth.sql.tabs", [
     { id: "t1", title: "Query 1", sql: "-- ⌘/Ctrl + Enter to run\nSELECT 42 AS answer;" },
@@ -89,31 +113,37 @@ export function SqlStudioView() {
   return (
     <ModuleLayout
       module={MODULE_BY_ID.sql}
+      compact
       requireProject
       projectWhat="SQL Studio"
       actions={
-        <Segmented
+        <SegmentedTabs<Mode>
+          size="sm"
+          idBase={MODE_ID}
+          aria-label="Query mode"
           value={mode}
           onChange={setMode}
-          options={[
-            { value: "editor", label: <span className="flex items-center gap-1.5"><SquareTerminal className="size-3.5" /> SQL Editor</span> },
-            { value: "visual", label: <span className="flex items-center gap-1.5"><Workflow className="size-3.5" /> Visual Query Builder</span> },
+          tabs={[
+            { value: "editor", label: "SQL Editor", icon: SquareTerminal },
+            { value: "visual", label: "Visual Query Builder", icon: Workflow },
           ]}
         />
       }
     >
-      {mode === "editor" ? (
-        <SqlEditor
-          schema={schema}
-          onRefreshSchema={() => void loadSchema()}
-          tabs={tabs}
-          setTabs={setTabs}
-          activeId={tabs.some((t) => t.id === activeId) ? activeId : (tabs[0]?.id ?? "")}
-          setActiveId={setActiveId}
-        />
-      ) : (
-        <VisualBuilder schema={schema} onOpenInEditor={(sql) => openInEditor(sql, "Visual query")} />
-      )}
+      <div role="tabpanel" id={`${MODE_ID}-panel-${mode}`} aria-labelledby={`${MODE_ID}-tab-${mode}`} className="h-full min-h-0">
+        {mode === "editor" ? (
+          <SqlEditor
+            schema={schema}
+            onRefreshSchema={() => void loadSchema()}
+            tabs={tabs}
+            setTabs={setTabs}
+            activeId={tabs.some((t) => t.id === activeId) ? activeId : (tabs[0]?.id ?? "")}
+            setActiveId={setActiveId}
+          />
+        ) : (
+          <VisualBuilder schema={schema} onOpenInEditor={(sql) => openInEditor(sql, "Visual query")} />
+        )}
+      </div>
     </ModuleLayout>
   );
 }
@@ -121,6 +151,13 @@ export function SqlStudioView() {
 // ============================================================================
 // SQL editor
 // ============================================================================
+
+const EXPORT_FORMATS: { format: SqlExportFormat; label: string; icon: typeof FileDown }[] = [
+  { format: "csv", label: "CSV", icon: FileDown },
+  { format: "xlsx", label: "Excel (.xlsx)", icon: FileSpreadsheet },
+  { format: "parquet", label: "Parquet", icon: Columns3 },
+  { format: "json", label: "JSON", icon: FileJson },
+];
 
 function SqlEditor({
   schema,
@@ -141,15 +178,18 @@ function SqlEditor({
   const action = useAction();
   const exportAction = useAction();
   const editorRef = useRef<CodeEditorHandle>(null);
+  const tabListRef = useRef<HTMLDivElement>(null);
   const [results, setResults] = useState<Record<string, SqlQueryResult>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showSchema, setShowSchema] = usePersistentState("azimuth.sql.schemaOpen", true);
   const [showHistory, setShowHistory] = useState(false);
   const [maxRows, setMaxRows] = usePersistentState("azimuth.sql.maxRows", 10000);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [editorHeight, setEditorHeight] = usePersistentState("azimuth.sql.editorHeight", 260);
-  const [exportOpen, setExportOpen] = useState(false);
-  const exportMenuRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
+  const maxEditor = Math.max(160, (typeof window === "undefined" ? 900 : window.innerHeight) - 260);
+  const [editorHeight, setEditorHeight] = useSplitterSize("azimuth.sql.editorHeight", 260, 120, maxEditor);
+  const [schemaW, setSchemaW] = useSplitterSize("azimuth.sql.schemaW", 240, 180, 420);
+  const [historyW, setHistoryW] = useSplitterSize("azimuth.sql.historyW", 300, 220, 520);
+  const tabsId = useId();
 
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
   const result = active ? results[active.id] : undefined;
@@ -190,8 +230,33 @@ function SqlEditor({
     });
   };
 
+  const focusTab = (id: string) =>
+    requestAnimationFrame(() => tabListRef.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(id)}"]`)?.focus());
+
+  const onTabKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>, t: QueryTab) => {
+    if (renaming === t.id) return;
+    const i = tabs.findIndex((x) => x.id === t.id);
+    let target: QueryTab | undefined;
+    if (e.key === "ArrowRight") target = tabs[(i + 1) % tabs.length];
+    else if (e.key === "ArrowLeft") target = tabs[(i - 1 + tabs.length) % tabs.length];
+    else if (e.key === "Home") target = tabs[0];
+    else if (e.key === "End") target = tabs[tabs.length - 1];
+    else if (e.key === "F2") {
+      e.preventDefault();
+      setRenaming(t.id);
+      return;
+    } else if (e.key === "Delete") {
+      e.preventDefault();
+      closeTab(t.id);
+      return;
+    }
+    if (!target) return;
+    e.preventDefault();
+    setActiveId(target.id);
+    focusTab(target.id);
+  };
+
   const doExport = async (format: SqlExportFormat) => {
-    setExportOpen(false);
     if (!result) return;
     const path = await pickSavePath({
       title: `Export result as ${format.toUpperCase()}`,
@@ -203,94 +268,128 @@ function SqlEditor({
     if (r) app.notify(`Exported ${formatNumber(r.rows_written)} rows → ${r.path} (${formatBytes(r.bytes)})`);
   };
 
-  // Drag-resize between editor and results.
-  const startResize = (e: React.MouseEvent) => {
-    const startY = e.clientY;
-    const startH = editorHeight;
-    const onMove = (ev: MouseEvent) => setEditorHeight(Math.max(120, Math.min(window.innerHeight - 260, startH + ev.clientY - startY)));
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
-
   return (
     <div className="flex h-full min-h-0">
       {showSchema && (
-        <SchemaSidebar
-          schema={schema}
-          onRefresh={onRefreshSchema}
-          onInsert={(t) => editorRef.current?.insert(t)}
-          onClose={() => setShowSchema(false)}
-        />
+        <>
+          <SchemaSidebar
+            width={schemaW}
+            schema={schema}
+            onRefresh={onRefreshSchema}
+            onInsert={(t) => editorRef.current?.insert(t)}
+            onClose={() => setShowSchema(false)}
+          />
+          <Splitter orientation="vertical" value={schemaW} onChange={setSchemaW} min={180} max={420} aria-label="Resize schema panel" />
+        </>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Tabs */}
-        <div className="flex h-9 shrink-0 items-stretch border-b border-line bg-panel">
+        {/* Query tabs */}
+        <div className="flex h-9 shrink-0 items-stretch border-b border-line-subtle bg-panel">
           {!showSchema && (
-            <button type="button" onClick={() => setShowSchema(true)} className="flex w-9 items-center justify-center border-r border-line text-faint hover:text-fg" title="Show schema">
+            <button
+              type="button"
+              onClick={() => setShowSchema(true)}
+              className="flex w-9 shrink-0 items-center justify-center border-r border-line-subtle text-faint transition-colors duration-[120ms] hover:text-fg"
+              title="Show schema"
+              aria-label="Show schema"
+            >
               <PanelLeftOpen className="size-4" />
             </button>
           )}
           <div className="flex min-w-0 flex-1 overflow-x-auto">
-            {tabs.map((t) => (
-              <div
-                key={t.id}
-                onClick={() => setActiveId(t.id)}
-                onDoubleClick={() => setRenaming(t.id)}
-                className={cn(
-                  "group flex max-w-[200px] shrink-0 cursor-default items-center gap-1.5 border-r border-line px-3 text-[12px]",
-                  t.id === activeId ? "bg-bg font-medium text-fg" : "text-muted hover:bg-hover/60",
-                )}
-                title="Double-click to rename"
-              >
-                <SquareTerminal className={cn("size-3.5 shrink-0", t.id === activeId ? "text-accent" : "text-faint")} />
-                {renaming === t.id ? (
-                  <input
-                    autoFocus
-                    defaultValue={t.title}
-                    className="w-28 rounded border border-accent bg-panel px-1 text-[12px] outline-none"
-                    onBlur={(e) => {
-                      const v = e.target.value.trim();
-                      if (v) setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, title: v } : x)));
-                      setRenaming(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                      if (e.key === "Escape") setRenaming(null);
-                    }}
-                  />
-                ) : (
-                  <span className="truncate">{t.title}</span>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(t.id);
-                  }}
-                  className="flex size-4 items-center justify-center rounded text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg"
-                  aria-label={`Close ${t.title}`}
-                >
-                  <X className="size-3" />
-                </button>
-              </div>
-            ))}
-            <button type="button" onClick={addTab} className="flex w-9 shrink-0 items-center justify-center text-faint hover:text-fg" title="New query tab" aria-label="New query tab">
+            <div ref={tabListRef} role="tablist" aria-label="Query tabs" className="flex min-w-0">
+              {tabs.map((t) => {
+                const selected = t.id === activeId;
+                return (
+                  <div
+                    key={t.id}
+                    role="tab"
+                    id={`${tabsId}-tab-${t.id}`}
+                    data-tab-id={t.id}
+                    aria-selected={selected}
+                    aria-controls={`${tabsId}-panel`}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => setActiveId(t.id)}
+                    onDoubleClick={() => setRenaming(t.id)}
+                    onKeyDown={(e) => onTabKeyDown(e, t)}
+                    className={cn(
+                      "group relative flex max-w-[220px] shrink-0 cursor-default items-center gap-1.5 border-r border-line-subtle pr-1.5 pl-3 text-[12px] outline-none transition-colors duration-[120ms] focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-inset",
+                      selected
+                        ? "bg-bg font-medium text-fg after:absolute after:inset-x-0 after:top-0 after:h-[2px] after:bg-accent"
+                        : "text-muted hover:bg-hover",
+                    )}
+                    title="Double-click or F2 to rename"
+                  >
+                    <SquareTerminal aria-hidden className={cn("size-3.5 shrink-0", selected ? "text-accent" : "text-faint")} />
+                    {renaming === t.id ? (
+                      <input
+                        autoFocus
+                        defaultValue={t.title}
+                        aria-label="Tab name"
+                        className="w-28 rounded border border-accent bg-panel px-1 text-[12px] outline-none"
+                        onClick={(e) => e.stopPropagation()}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (v) setTabs((ts) => ts.map((x) => (x.id === t.id ? { ...x, title: v } : x)));
+                          setRenaming(null);
+                          focusTab(t.id);
+                        }}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                          if (e.key === "Escape") {
+                            setRenaming(null);
+                            focusTab(t.id);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="truncate">{t.title}</span>
+                    )}
+                    <RowActions className={cn(selected && "opacity-100")}>
+                      <button
+                        type="button"
+                        tabIndex={selected ? 0 : -1}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeTab(t.id);
+                        }}
+                        className="flex size-5 items-center justify-center rounded-[var(--radius-chip)] text-faint transition-colors duration-[120ms] hover:bg-hover hover:text-fg"
+                        aria-label={`Close ${t.title}`}
+                        title="Close tab (Delete)"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </RowActions>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={addTab}
+              className="flex w-9 shrink-0 items-center justify-center text-faint transition-colors duration-[120ms] hover:text-fg"
+              title="New query tab"
+              aria-label="New query tab"
+            >
               <Plus className="size-4" />
             </button>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 border-l border-line px-2">
-            <Select value={maxRows} onChange={(e) => setMaxRows(Number(e.target.value))} className="h-7 w-[118px]" aria-label="Max rows" title="Maximum rows returned">
+          <div className="flex shrink-0 items-center gap-1.5 border-l border-line-subtle px-2">
+            <Select
+              value={maxRows}
+              onChange={(e) => setMaxRows(Number(e.target.value))}
+              className="h-7 w-[118px]"
+              aria-label="Max rows"
+              title="Maximum rows returned"
+            >
               {MAX_ROWS.map((n) => (
                 <option key={n} value={n}>
                   max {formatNumber(n)}
                 </option>
               ))}
             </Select>
-            <Button size="sm" variant={showHistory ? "secondary" : "ghost"} onClick={() => setShowHistory((s) => !s)}>
+            <Button size="sm" variant={showHistory ? "secondary" : "ghost"} aria-pressed={showHistory} onClick={() => setShowHistory((s) => !s)}>
               <History className="size-3.5" /> History
             </Button>
             <Button size="sm" variant="primary" onClick={() => void run()} disabled={action.isBusy("run")} title={`Run (${modKey}+Enter)`}>
@@ -301,7 +400,12 @@ function SqlEditor({
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
+          <div
+            role="tabpanel"
+            id={`${tabsId}-panel`}
+            aria-labelledby={active ? `${tabsId}-tab-${active.id}` : undefined}
+            className="flex min-w-0 flex-1 flex-col"
+          >
             <div style={{ height: editorHeight }} className="shrink-0">
               {active && (
                 <CodeEditor
@@ -316,44 +420,61 @@ function SqlEditor({
                 />
               )}
             </div>
-            <div onMouseDown={startResize} className="h-1.5 shrink-0 cursor-row-resize border-y border-line bg-subtle hover:bg-accent/30" role="separator" aria-orientation="horizontal" />
+            <Splitter
+              orientation="horizontal"
+              value={editorHeight}
+              onChange={setEditorHeight}
+              min={120}
+              max={maxEditor}
+              aria-label="Resize editor"
+            />
 
             {/* Result header */}
-            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line bg-panel px-3 py-1.5 text-[12px] text-muted">
+            <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-3 border-b border-line-subtle bg-panel px-3 py-1 text-[12px] text-muted">
               {result ? (
                 <>
                   <Badge tone="accent">{result.statement_kind}</Badge>
-                  <span>
-                    <b className="text-fg">{formatNumber(result.row_count)}</b> rows · {result.columns.length} columns
+                  <span className="tabular-nums">
+                    <span className="font-medium text-fg">{formatNumber(result.row_count)}</span> rows ·{" "}
+                    <span className="font-medium text-fg">{result.columns.length}</span> columns
                   </span>
-                  {result.affected_rows != null && <span>{formatNumber(result.affected_rows)} affected</span>}
-                  <span className="text-faint">{result.duration_ms} ms</span>
+                  {result.affected_rows != null && (
+                    <span className="tabular-nums">
+                      <span className="font-medium text-fg">{formatNumber(result.affected_rows)}</span> affected
+                    </span>
+                  )}
+                  <span className="text-faint tabular-nums">{result.duration_ms} ms</span>
                   {result.truncated && (
                     <Badge tone="warn" title="Increase the max rows limit or export to get every row">
                       <TriangleAlert className="size-3" /> truncated at {formatNumber(maxRows)}
                     </Badge>
                   )}
-                  <div className="relative ml-auto" ref={exportMenuRef}>
-                    <Button size="sm" onClick={() => setExportOpen((o) => !o)} disabled={exportAction.isBusy()}>
-                      {exportAction.isBusy() ? <Spinner /> : <FileDown className="size-3.5" />} Export <ChevronDown className="size-3" />
-                    </Button>
-                    {exportOpen && (
-                      <div className="animate-pop-in absolute top-8 right-0 z-30 w-40 rounded-lg border border-line bg-elevated p-1 shadow-pop">
-                        {(["csv", "xlsx", "parquet", "json"] as SqlExportFormat[]).map((f) => (
-                          <button key={f} type="button" onClick={() => void doExport(f)} className="flex w-full items-center rounded px-2.5 py-1.5 text-left text-[12.5px] hover:bg-hover">
-                            {f === "xlsx" ? "Excel (.xlsx)" : f.toUpperCase()}
-                          </button>
-                        ))}
-                      </div>
+                  <Menu
+                    align="end"
+                    className="ml-auto"
+                    trigger={(p) => (
+                      <Button size="sm" {...p} disabled={exportAction.isBusy()}>
+                        {exportAction.isBusy() ? <Spinner /> : <Download className="size-3.5" />} Export
+                        <ChevronDown aria-hidden className="size-3 text-faint" />
+                      </Button>
                     )}
-                  </div>
+                    items={EXPORT_FORMATS.map((f) => ({ label: f.label, icon: f.icon, onSelect: () => void doExport(f.format) }))}
+                  />
                 </>
               ) : (
                 <span>Run a query to see results.</span>
               )}
             </div>
-            {error && <Banner className="mx-3 mt-2" onClose={() => active && setErrors((e) => ({ ...e, [active.id]: "" }))}>{error}</Banner>}
-            {exportAction.error && <Banner className="mx-3 mt-2" onClose={() => exportAction.setError(null)}>{exportAction.error}</Banner>}
+            {error && (
+              <Banner className="mx-3 mt-2" onClose={() => active && setErrors((e) => ({ ...e, [active.id]: "" }))}>
+                {error}
+              </Banner>
+            )}
+            {exportAction.error && (
+              <Banner className="mx-3 mt-2" onClose={() => exportAction.setError(null)}>
+                {exportAction.error}
+              </Banner>
+            )}
             <div className="relative min-h-0 flex-1">
               {result ? (
                 <DataGrid
@@ -370,12 +491,24 @@ function SqlEditor({
             </div>
           </div>
           {showHistory && (
-            <HistoryPanel
-              onClose={() => setShowHistory(false)}
-              onLoad={(sql) => {
-                updateSql(sql);
-              }}
-            />
+            <>
+              <Splitter
+                orientation="vertical"
+                reverse
+                value={historyW}
+                onChange={setHistoryW}
+                min={220}
+                max={520}
+                aria-label="Resize history panel"
+              />
+              <HistoryPanel
+                width={historyW}
+                onClose={() => setShowHistory(false)}
+                onLoad={(sql) => {
+                  updateSql(sql);
+                }}
+              />
+            </>
           )}
         </div>
       </div>
@@ -384,11 +517,13 @@ function SqlEditor({
 }
 
 function SchemaSidebar({
+  width,
   schema,
   onRefresh,
   onInsert,
   onClose,
 }: {
+  width: number;
   schema: AutocompleteSchema | null;
   onRefresh: () => void;
   onInsert: (text: string) => void;
@@ -400,83 +535,98 @@ function SchemaSidebar({
   const tables = (schema?.tables ?? []).filter(
     (t) => (showInternal || !t.internal) && (t.name.toLowerCase().includes(q.toLowerCase()) || t.columns.some((c) => c.name.toLowerCase().includes(q.toLowerCase()))),
   );
+  const toggle = (name: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(name)) n.delete(name);
+      else n.add(name);
+      return n;
+    });
   return (
-    <aside className="flex w-[240px] shrink-0 flex-col border-r border-line bg-panel">
-      <div className="flex h-9 items-center gap-1 border-b border-line px-2">
+    <aside style={{ width }} className="flex shrink-0 flex-col bg-panel">
+      <div className="flex h-9 items-center gap-0.5 border-b border-line-subtle px-2">
         <span className="flex-1 pl-1 text-[12px] font-medium">Schema</span>
-        <Button size="icon" variant="ghost" onClick={onRefresh} title="Refresh schema" aria-label="Refresh schema">
+        <IconButton label="Refresh schema" onClick={onRefresh}>
           <RefreshCw className="size-3.5" />
-        </Button>
-        <Button size="icon" variant="ghost" onClick={onClose} title="Hide schema" aria-label="Hide schema">
+        </IconButton>
+        <IconButton label="Hide schema" onClick={onClose}>
           <PanelLeftClose className="size-3.5" />
-        </Button>
+        </IconButton>
       </div>
-      <div className="relative border-b border-line p-2">
-        <Search className="absolute top-1/2 left-4.5 size-3.5 -translate-y-1/2 text-faint" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tables & columns" className="w-full pl-8" />
+      <div className="relative border-b border-line-subtle p-2">
+        <Search aria-hidden className="absolute top-1/2 left-4.5 size-3.5 -translate-y-1/2 text-faint" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter tables & columns" aria-label="Filter tables and columns" className="w-full pl-8" />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+      <div role="tree" aria-label="Database schema" className="min-h-0 flex-1 overflow-y-auto py-1">
         {tables.map((t) => {
           const isOpen = open.has(t.name) || q.length > 1;
           return (
-            <div key={t.name}>
-              <div className="group flex items-center gap-1 px-1.5">
+            <div key={t.name} role="treeitem" aria-expanded={isOpen} aria-level={1} aria-label={t.name}>
+              <div className="flex items-center gap-0.5 px-1.5">
                 <button
                   type="button"
-                  onClick={() =>
-                    setOpen((s) => {
-                      const n = new Set(s);
-                      if (n.has(t.name)) n.delete(t.name);
-                      else n.add(t.name);
-                      return n;
-                    })
-                  }
-                  className="flex size-5 items-center justify-center text-faint"
-                  aria-label={isOpen ? "Collapse" : "Expand"}
+                  tabIndex={-1}
+                  onClick={() => toggle(t.name)}
+                  className="flex size-5 shrink-0 items-center justify-center rounded-[var(--radius-chip)] text-faint hover:text-fg"
+                  aria-label={isOpen ? `Collapse ${t.name}` : `Expand ${t.name}`}
                 >
-                  {isOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                  <ChevronRight className={cn("size-3.5 transition-transform duration-[160ms]", isOpen && "rotate-90")} />
                 </button>
                 <button
                   type="button"
                   onClick={() => onInsert(quoteIdent(t.name))}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-hover"
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight" && !isOpen) {
+                      e.preventDefault();
+                      toggle(t.name);
+                    } else if (e.key === "ArrowLeft" && isOpen) {
+                      e.preventDefault();
+                      toggle(t.name);
+                    }
+                  }}
+                  className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-[var(--radius-chip)] px-1 text-left transition-colors duration-[120ms] hover:bg-hover"
                   title={`Insert ${t.name}`}
                 >
-                  <Table2 className={cn("size-3.5 shrink-0", t.internal ? "text-faint" : "text-accent")} />
+                  <Table2 aria-hidden className={cn("size-3.5 shrink-0", t.internal ? "text-faint" : "text-accent")} />
                   <span className="truncate font-mono text-[11.5px]">{t.name}</span>
-                  <span className="ml-auto text-[10px] text-faint">{t.columns.length}</span>
+                  <span className="ml-auto shrink-0 pl-1 text-right text-[10.5px] text-muted tabular-nums">{t.columns.length}</span>
                 </button>
               </div>
-              {isOpen &&
-                t.columns
-                  .filter((c) => q.length < 2 || t.name.toLowerCase().includes(q.toLowerCase()) || c.name.toLowerCase().includes(q.toLowerCase()))
-                  .map((c) => (
-                    <button
-                      key={c.name}
-                      type="button"
-                      onClick={() => onInsert(quoteIdent(c.name))}
-                      className="flex w-full items-center gap-1.5 py-0.5 pr-2 pl-9 text-left hover:bg-hover"
-                      title={`Insert ${c.name}`}
-                    >
-                      <Columns3 className="size-3 shrink-0 text-faint" />
-                      <span className="truncate font-mono text-[11px]">{c.name}</span>
-                      <span className="ml-auto shrink-0 font-mono text-[9.5px] text-faint">{c.data_type.toLowerCase()}</span>
-                    </button>
-                  ))}
+              {isOpen && (
+                <div role="group">
+                  {t.columns
+                    .filter((c) => q.length < 2 || t.name.toLowerCase().includes(q.toLowerCase()) || c.name.toLowerCase().includes(q.toLowerCase()))
+                    .map((c) => (
+                      <button
+                        key={c.name}
+                        type="button"
+                        role="treeitem"
+                        aria-level={2}
+                        onClick={() => onInsert(quoteIdent(c.name))}
+                        className="flex h-6 w-full items-center gap-1.5 pr-2 pl-9 text-left transition-colors duration-[120ms] hover:bg-hover"
+                        title={`Insert ${c.name}`}
+                      >
+                        <Columns3 aria-hidden className="size-3 shrink-0 text-faint" />
+                        <span className="truncate font-mono text-[11px]">{c.name}</span>
+                        <span className="ml-auto shrink-0 pl-1 font-mono text-[10.5px] text-muted">{c.data_type.toLowerCase()}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
           );
         })}
         {schema && tables.length === 0 && <div className="px-3 py-4 text-center text-[11.5px] text-faint">No tables.</div>}
         {!schema && <div className="px-3 py-4 text-center text-[11.5px] text-faint">Schema unavailable.</div>}
       </div>
-      <div className="border-t border-line px-3 py-2">
-        <Toggle checked={showInternal} onChange={setShowInternal} label={<span className="text-[11.5px]">Show internal tables</span>} />
+      <div className="border-t border-line-subtle px-3 py-2">
+        <Switch checked={showInternal} onChange={setShowInternal} label={<span className="text-[11.5px]">Show internal tables</span>} />
       </div>
     </aside>
   );
 }
 
-function HistoryPanel({ onClose, onLoad }: { onClose: () => void; onLoad: (sql: string) => void }) {
+function HistoryPanel({ width, onClose, onLoad }: { width: number; onClose: () => void; onLoad: (sql: string) => void }) {
   const action = useAction();
   const [items, setItems] = useState<QueryHistoryEntry[]>([]);
   const [q, setQ] = useState("");
@@ -487,13 +637,13 @@ function HistoryPanel({ onClose, onLoad }: { onClose: () => void; onLoad: (sql: 
   useEffect(() => void load(), [load]);
   const filtered = items.filter((h) => h.sql_text.toLowerCase().includes(q.toLowerCase()));
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col border-l border-line bg-panel">
-      <div className="flex h-9 items-center gap-1 border-b border-line px-2">
-        <History className="size-3.5 text-accent" />
-        <span className="flex-1 text-[12px] font-medium">Query history</span>
-        <Button size="icon" variant="ghost" onClick={() => void load()} aria-label="Refresh history">
+    <aside style={{ width }} className="flex shrink-0 flex-col bg-panel">
+      <div className="flex h-9 items-center gap-0.5 border-b border-line-subtle px-2">
+        <History aria-hidden className="size-3.5 text-accent" />
+        <span className="flex-1 pl-1 text-[12px] font-medium">Query history</span>
+        <IconButton label="Refresh history" onClick={() => void load()}>
           {action.isBusy("load") ? <Spinner /> : <RefreshCw className="size-3.5" />}
-        </Button>
+        </IconButton>
         <ConfirmButton
           size="icon"
           title="Clear history"
@@ -501,27 +651,40 @@ function HistoryPanel({ onClose, onLoad }: { onClose: () => void; onLoad: (sql: 
         >
           <Trash2 className="size-3.5" />
         </ConfirmButton>
-        <Button size="icon" variant="ghost" onClick={onClose} aria-label="Close history">
+        <IconButton label="Close history" onClick={onClose}>
           <X className="size-3.5" />
-        </Button>
+        </IconButton>
       </div>
-      <div className="border-b border-line p-2">
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search history" className="w-full" />
+      <div className="border-b border-line-subtle p-2">
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search history" aria-label="Search history" className="w-full" />
       </div>
       {action.error && <Banner className="m-2">{action.error}</Banner>}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {filtered.map((h) => (
-          <button key={h.id} type="button" onClick={() => onLoad(h.sql_text)} className="flex w-full flex-col gap-1 border-b border-line px-3 py-2 text-left hover:bg-hover/60" title="Load into editor">
-            <code className="line-clamp-3 font-mono text-[11px] break-all whitespace-pre-wrap">{h.sql_text}</code>
-            <span className="flex items-center gap-2 text-[10.5px] text-faint">
-              <span className={h.status === "success" || h.status === "ok" ? "text-ok" : h.status === "error" ? "text-danger" : ""}>{h.status}</span>
-              {h.row_count != null && <span>{formatNumber(h.row_count)} rows</span>}
-              {h.duration_ms != null && <span>{h.duration_ms} ms</span>}
-              <span className="ml-auto">{formatRelative(h.executed_at)}</span>
-            </span>
-            {h.error_msg && <span className="line-clamp-2 text-[10.5px] text-danger">{h.error_msg}</span>}
-          </button>
-        ))}
+        {filtered.map((h) => {
+          const ok = h.status === "success" || h.status === "ok";
+          const failed = h.status === "error";
+          return (
+            <button
+              key={h.id}
+              type="button"
+              onClick={() => onLoad(h.sql_text)}
+              className="flex w-full flex-col gap-1 border-b border-line-subtle px-3 py-2 text-left transition-colors duration-[120ms] hover:bg-hover"
+              title="Load into editor"
+            >
+              <code className="line-clamp-3 font-mono text-[11px] break-all whitespace-pre-wrap">{h.sql_text}</code>
+              <span className="flex items-center gap-2 text-[10.5px] text-faint tabular-nums">
+                <span className={cn("inline-flex items-center gap-0.5 font-medium", ok ? "text-ok" : failed ? "text-danger" : "text-muted")}>
+                  {ok ? <Check aria-hidden className="size-3" /> : failed ? <X aria-hidden className="size-3" /> : null}
+                  {h.status}
+                </span>
+                {h.row_count != null && <span>{formatNumber(h.row_count)} rows</span>}
+                {h.duration_ms != null && <span>{h.duration_ms} ms</span>}
+                <span className="ml-auto">{formatRelative(h.executed_at)}</span>
+              </span>
+              {h.error_msg && <span className="line-clamp-2 text-[10.5px] text-danger">{h.error_msg}</span>}
+            </button>
+          );
+        })}
         {filtered.length === 0 && !action.isBusy() && <div className="px-3 py-6 text-center text-[12px] text-faint">No history yet.</div>}
       </div>
     </aside>
@@ -560,6 +723,9 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
   const [sql, setSql] = useState("");
   const [buildError, setBuildError] = useState<string | null>(null);
   const [result, setResult] = useState<SqlQueryResult | null>(null);
+  const [panelW, setPanelW] = useSplitterSize("azimuth.sql.visualW", 480, 360, 720);
+  const [showSql, setShowSql] = usePersistentState("azimuth.sql.visualSqlOpen", true);
+  const sqlId = useId();
 
   const tables = useMemo(() => (schema?.tables ?? []).filter((t) => !t.internal), [schema]);
   const colsOf = useCallback((name: string) => tables.find((t) => t.name === name)?.columns ?? [], [tables]);
@@ -639,7 +805,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="flex w-[480px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-panel p-4">
+      <div style={{ width: panelW }} className="flex shrink-0 flex-col gap-3 overflow-y-auto bg-panel p-4">
         <Field label="Base table">
           <Select value={spec.base_table} onChange={(e) => setSpec(emptySpec(e.target.value))} className="font-mono">
             <option value="">Choose a table…</option>
@@ -658,7 +824,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
                 const upd = (p: Partial<typeof j>) => set({ joins: spec.joins.map((x, k) => (k === i ? { ...x, ...p } : x)) });
                 const leftTables = [spec.base_table, ...spec.joins.slice(0, i).map((x) => x.table)];
                 return (
-                  <div key={i} className="flex flex-col gap-1.5 rounded-md border border-line p-2">
+                  <div key={i} className="flex flex-col gap-1.5 rounded-md bg-surface p-2 shadow-control">
                     <div className="flex items-center gap-1.5">
                       <Select value={j.join_type} onChange={(e) => upd({ join_type: e.target.value as JoinType })} className="h-7 w-[86px]" aria-label="Join type">
                         {JOINS.map((t) => (
@@ -810,17 +976,39 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
               })}
             </BuilderSection>
 
-            <Field label="Limit">
-              <Input type="number" min={1} value={spec.limit ?? ""} step={1} onChange={(e) => set({ limit: e.target.value && Number.isFinite(Number(e.target.value)) ? toInt(e.target.value, 1, 1) : null })} placeholder="no limit" className="w-32" />
-            </Field>
+            <section className="flex items-center gap-3 rounded-md bg-subtle px-3 py-2.5">
+              <SectionLabel className="flex-1">Limit</SectionLabel>
+              <Input
+                type="number"
+                min={1}
+                value={spec.limit ?? ""}
+                step={1}
+                onChange={(e) => set({ limit: e.target.value && Number.isFinite(Number(e.target.value)) ? toInt(e.target.value, 1, 1) : null })}
+                placeholder="no limit"
+                aria-label="Row limit"
+                className="h-7 w-32"
+              />
+            </section>
           </>
         )}
       </div>
 
+      <Splitter orientation="vertical" value={panelW} onChange={setPanelW} min={360} max={720} aria-label="Resize query builder" />
+
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2">
-          <span className="text-[12px] font-medium">Generated SQL</span>
-          <div className="ml-auto flex gap-1.5">
+        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line-subtle bg-panel px-2">
+          <button
+            type="button"
+            aria-expanded={showSql}
+            aria-controls={sqlId}
+            onClick={() => setShowSql((s) => !s)}
+            className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 text-[12px] font-medium transition-colors duration-[120ms] hover:bg-hover"
+          >
+            <ChevronRight aria-hidden className={cn("size-3.5 text-faint transition-transform duration-[160ms]", showSql && "rotate-90")} />
+            Generated SQL
+          </button>
+          {!showSql && sql && <code className="min-w-0 truncate font-mono text-[11px] text-faint">{sql.replace(/\s+/g, " ")}</code>}
+          <div className="ml-auto flex shrink-0 gap-1.5">
             <Button size="sm" onClick={() => onOpenInEditor(sql)} disabled={!sql}>
               <SquareTerminal className="size-3.5" /> Open SQL in editor
             </Button>
@@ -829,17 +1017,22 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
             </Button>
           </div>
         </div>
-        <pre className="selectable max-h-[200px] shrink-0 overflow-auto border-b border-line bg-subtle px-4 py-3 font-mono text-[12px] whitespace-pre-wrap">
-          {sql || <span className="text-faint">Pick a base table to start.</span>}
-        </pre>
+        {showSql && (
+          <pre
+            id={sqlId}
+            className="selectable max-h-[200px] shrink-0 overflow-auto border-b border-line-subtle bg-subtle px-4 py-3 font-mono text-[12px] whitespace-pre-wrap"
+          >
+            {sql || <span className="text-faint">Pick a base table to start.</span>}
+          </pre>
+        )}
         {buildError && <Banner className="mx-3 mt-2" tone="warn">{buildError}</Banner>}
         {action.error && <Banner className="mx-3 mt-2" onClose={() => action.setError(null)}>{action.error}</Banner>}
         {result && (
-          <div className="flex items-center gap-3 border-b border-line px-3 py-1.5 text-[12px] text-muted">
-            <span>
-              <b className="text-fg">{formatNumber(result.row_count)}</b> rows
+          <div className="flex h-9 shrink-0 items-center gap-3 border-b border-line-subtle px-3 text-[12px] text-muted">
+            <span className="tabular-nums">
+              <span className="font-medium text-fg">{formatNumber(result.row_count)}</span> rows
             </span>
-            <span className="text-faint">{result.duration_ms} ms</span>
+            <span className="text-faint tabular-nums">{result.duration_ms} ms</span>
             {result.truncated && <Badge tone="warn">truncated</Badge>}
           </div>
         )}
@@ -858,24 +1051,25 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
 }
 
 function BuilderSection({ title, hint, onAdd, children }: { title: string; hint?: string; onAdd: () => void; children: React.ReactNode }) {
+  const empty = Array.isArray(children) ? children.length === 0 : !children;
   return (
-    <div className="flex flex-col gap-1.5">
+    <section aria-label={title} className="flex flex-col gap-2 rounded-md bg-subtle px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <span className="text-[11.5px] font-medium text-muted">{title}</span>
+        <SectionLabel>{title}</SectionLabel>
         {hint && <span className="text-[11px] text-faint">{hint}</span>}
-        <Button size="sm" variant="ghost" className="ml-auto h-6" onClick={onAdd}>
+        <Button size="xs" variant="ghost" className="ml-auto" onClick={onAdd} aria-label={`Add ${title.toLowerCase()}`}>
           <Plus className="size-3.5" /> Add
         </Button>
       </div>
-      {children}
-    </div>
+      {!empty && children}
+    </section>
   );
 }
 
 function RemoveBtn({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex size-6 shrink-0 items-center justify-center rounded text-faint hover:bg-danger/10 hover:text-danger" aria-label="Remove">
+    <IconButton size="xs" label="Remove" className="hover:text-danger" onClick={onClick}>
       <X className="size-3.5" />
-    </button>
+    </IconButton>
   );
 }

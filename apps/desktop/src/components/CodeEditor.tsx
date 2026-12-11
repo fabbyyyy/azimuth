@@ -37,7 +37,13 @@ function appTheme(isDark: boolean) {
       ".cm-activeLine": { backgroundColor: isDark ? "rgb(255 255 255 / 0.03)" : "rgb(0 0 0 / 0.025)" },
       "&.cm-focused": { outline: "none" },
       ".cm-tooltip": { backgroundColor: "var(--elevated)", border: "1px solid var(--line)", borderRadius: "6px" },
-      ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "var(--accent)", color: "var(--accent-fg)" },
+      // Solid accent keeps white text above 4.5:1 in both themes (the plain
+      // accent is a light tint in dark mode).
+      ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+        backgroundColor: "var(--accent-solid)",
+        color: "var(--accent-fg)",
+      },
+      ".cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail": { color: "var(--accent-fg)", opacity: "0.8" },
       ".cm-content": { caretColor: "var(--accent)" },
     },
     { dark: isDark },
