@@ -24,19 +24,32 @@ export function Sidebar({ active, collapsed, onSelect, onToggleCollapsed }: Prop
         type="button"
         onClick={() => onSelect(m.id)}
         title={collapsed ? `${m.label}${shortcut ? `  ${shortcut}` : ""}` : undefined}
+        aria-label={collapsed ? m.label : undefined}
         aria-current={isActive ? "page" : undefined}
+        aria-keyshortcuts={shortcut ? `${modKey === "⌘" ? "Meta" : "Control"}+${index + 1}` : undefined}
         className={cn(
-          "group flex h-8 w-full items-center gap-2.5 rounded-md text-[13px] transition-colors duration-100",
+          "group relative flex h-8 w-full items-center gap-2.5 rounded-[var(--radius-control)] text-[13px] outline-offset-[-2px]",
           collapsed ? "justify-center px-0" : "px-2.5",
-          isActive ? "bg-hover font-medium text-fg" : "text-muted hover:bg-hover/70 hover:text-fg",
+          isActive
+            ? "bg-surface font-medium text-fg shadow-[var(--elev-control),0_0_0_1px_var(--border-subtle)] dark:bg-active dark:shadow-none"
+            : "text-muted hover:bg-hover hover:text-fg",
         )}
       >
-        <m.icon className={cn("size-4 shrink-0", isActive ? "text-accent" : "text-faint group-hover:text-muted")} />
+        {isActive && (
+          <span aria-hidden className="absolute inset-y-[7px] left-0 w-[2px] rounded-r-full bg-accent" />
+        )}
+        <m.icon
+          aria-hidden
+          className={cn("size-4 shrink-0", isActive ? "text-accent" : "text-faint group-hover:text-muted")}
+        />
         {!collapsed && (
           <>
             <span className="truncate">{m.label}</span>
             {shortcut && (
-              <span className="ml-auto text-[10.5px] text-faint opacity-0 transition-opacity group-hover:opacity-100">
+              <span
+                aria-hidden
+                className="ml-auto text-[10.5px] text-faint opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-visible:opacity-100"
+              >
                 {shortcut}
               </span>
             )}
@@ -49,30 +62,29 @@ export function Sidebar({ active, collapsed, onSelect, onToggleCollapsed }: Prop
   return (
     <nav
       aria-label="Modules"
-      className={cn(
-        "flex shrink-0 flex-col border-r border-line bg-panel transition-[width] duration-150 ease-out",
-        collapsed ? "w-[52px]" : "w-[212px]",
-      )}
+      className={cn("flex shrink-0 flex-col border-r border-line-subtle bg-sidebar", collapsed ? "w-[52px]" : "w-[212px]")}
     >
-      <div className="flex-1 overflow-y-auto px-2 py-3">
-        {GROUPS.map((group) => (
-          <div key={group} className="mb-3">
+      <div className="flex-1 overflow-x-hidden overflow-y-auto px-2 py-3">
+        {GROUPS.map((group, groupIndex) => (
+          <div key={group} className="mb-3" role="group" aria-label={group}>
             {!collapsed ? (
-              <div className="mb-1 px-2.5 text-[10.5px] font-semibold tracking-wider text-faint uppercase">{group}</div>
+              <div className="mb-1 px-2.5 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">{group}</div>
             ) : (
-              <div className="mx-auto mb-1.5 h-px w-5 bg-line first:hidden" />
+              groupIndex > 0 && <div aria-hidden className="mx-auto mb-2 h-px w-5 bg-line" />
             )}
             <div className="flex flex-col gap-0.5">{MODULES.filter((m) => m.group === group).map(item)}</div>
           </div>
         ))}
       </div>
-      <div className="flex flex-col gap-0.5 border-t border-line p-2">
+      <div className="flex flex-col gap-0.5 border-t border-line-subtle p-2">
         {item(settings)}
         <button
           type="button"
           onClick={onToggleCollapsed}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
           className={cn(
-            "flex h-8 items-center gap-2.5 rounded-md text-[12px] text-faint hover:bg-hover/70 hover:text-fg",
+            "flex h-8 items-center gap-2.5 rounded-[var(--radius-control)] text-[12px] text-faint outline-offset-[-2px] hover:bg-hover hover:text-fg",
             collapsed ? "justify-center" : "px-2.5",
           )}
           title={`${collapsed ? "Expand" : "Collapse"} sidebar (${modKey}B)`}

@@ -17,12 +17,24 @@ export function ModuleHeader({
   compact?: boolean;
 }) {
   return (
-    <div className={cn("flex shrink-0 items-center gap-3 border-b border-line px-6", compact ? "py-3" : "pt-5 pb-4")}>
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-accent">
-        <module.icon className="size-4" />
+    <div
+      className={cn(
+        "flex shrink-0 items-center gap-3 border-b border-line-subtle px-6",
+        compact ? "min-h-12 py-2" : "pt-5 pb-4",
+      )}
+    >
+      <div
+        className={cn(
+          "flex shrink-0 items-center justify-center rounded-[var(--radius-panel)] border border-line bg-surface text-accent shadow-control",
+          compact ? "size-7" : "size-8",
+        )}
+      >
+        <module.icon aria-hidden className={compact ? "size-3.5" : "size-4"} />
       </div>
-      <div className="min-w-0 flex-1">
-        <h1 className="text-[15px] font-semibold tracking-tight">{module.label}</h1>
+      <div className={cn("min-w-0 flex-1", compact && "flex items-baseline gap-2.5")}>
+        <h1 className={cn("shrink-0 font-semibold tracking-tight", compact ? "text-[14px]" : "text-[15px]")}>
+          {module.label}
+        </h1>
         <p className="truncate text-[12px] text-muted">{module.description}</p>
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -72,6 +84,7 @@ export function ModuleLayout({
   children,
   requireProject,
   projectWhat,
+  compact,
 }: {
   module: ModuleDef;
   actions?: ReactNode;
@@ -79,12 +92,14 @@ export function ModuleLayout({
   children: ReactNode;
   requireProject?: boolean;
   projectWhat?: string;
+  /** Single-row header for dense, tool-like modules. */
+  compact?: boolean;
 }) {
   const app = useApp();
   const blocked = requireProject && !app.project;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ModuleHeader module={module} actions={blocked ? undefined : actions} />
+      <ModuleHeader module={module} actions={blocked ? undefined : actions} compact={compact} />
       {!inTauri() && <BrowserPreviewBanner className="mx-6 mt-3" />}
       {blocked ? (
         <div className="flex flex-1 items-center justify-center">

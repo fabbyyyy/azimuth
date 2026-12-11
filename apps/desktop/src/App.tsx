@@ -137,7 +137,7 @@ export default function App() {
       group: "Go to",
       icon: m.icon,
       shortcut: i < 9 ? `${modKey}${i + 1}` : undefined,
-      keywords: m.description,
+      description: m.description,
       run: () => setModuleId(m.id),
     }));
     const actions: PaletteCommand[] = [
@@ -242,6 +242,7 @@ export default function App() {
       <div className="flex h-full flex-col">
         <TopBar
           project={project.active}
+          module={module}
           runningJobs={jobs.running.length}
           isDark={theme.isDark}
           onOpenProjects={() => setProjectsOpen(true)}
@@ -256,11 +257,11 @@ export default function App() {
             onSelect={setModuleId}
             onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
           />
-          <main className="flex min-w-0 flex-1 flex-col">
+          <main className="flex min-w-0 flex-1 flex-col bg-app">
             <div className="min-h-0 flex-1 overflow-hidden" key={viewKey}>
               <Suspense
                 fallback={
-                  <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted">
+                  <div role="status" className="animate-fade-in flex h-full items-center justify-center gap-2 text-[12.5px] text-muted">
                     <Spinner /> Loading {module.label}…
                   </div>
                 }

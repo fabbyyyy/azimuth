@@ -18,8 +18,15 @@ const systemDark = () => window.matchMedia("(prefers-color-scheme: dark)").match
 function apply(pref: ThemePreference) {
   const dark = pref === "dark" || (pref === "system" && systemDark());
   const root = document.documentElement;
+  if (root.classList.contains("dark") === dark && root.style.colorScheme) return dark;
+  // Suspend every transition for the flip so surfaces snap to the new palette
+  // instead of sweeping through intermediate colors.
+  root.classList.add("no-transitions");
   root.classList.toggle("dark", dark);
   root.style.colorScheme = dark ? "dark" : "light";
+  // Force a style flush while transitions are disabled, then re-enable them.
+  void getComputedStyle(root).opacity;
+  requestAnimationFrame(() => root.classList.remove("no-transitions"));
   return dark;
 }
 

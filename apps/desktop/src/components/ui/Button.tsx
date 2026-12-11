@@ -1,39 +1,51 @@
-import type { ButtonHTMLAttributes } from "react";
+import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
-type Size = "sm" | "md" | "icon";
+export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
+export type ButtonSize = "xs" | "sm" | "md" | "icon-xs" | "icon-sm" | "icon-md" | "icon";
 
-const variants: Record<Variant, string> = {
-  primary: "bg-accent text-accent-fg hover:opacity-90 shadow-sm",
-  secondary: "bg-panel text-fg border border-line hover:bg-hover",
-  ghost: "text-muted hover:text-fg hover:bg-hover",
-  danger: "text-danger hover:bg-danger/10",
-};
-
-const sizes: Record<Size, string> = {
-  sm: "h-7 px-2.5 gap-1.5 text-[12px]",
-  md: "h-8 px-3 gap-2 text-[13px]",
-  icon: "h-7 w-7 justify-center",
+const sizeClass: Record<ButtonSize, string> = {
+  xs: "btn-xs",
+  sm: "btn-sm",
+  md: "btn-md",
+  "icon-xs": "btn-icon-xs",
+  "icon-sm": "btn-icon-sm",
+  "icon-md": "btn-icon-md",
+  icon: "btn-icon-sm",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: Variant;
-  size?: Size;
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  /** Suppress the press-down scale (e.g. for buttons that move or open panels). */
+  static?: boolean;
 }
 
-export function Button({ variant = "secondary", size = "md", className, type = "button", ...props }: ButtonProps) {
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = "secondary", size = "md", static: isStatic, className, type = "button", ...props },
+  ref,
+) {
   return (
     <button
+      ref={ref}
       type={type}
-      className={cn(
-        "inline-flex shrink-0 items-center rounded-md font-medium whitespace-nowrap transition-colors duration-100",
-        "disabled:pointer-events-none disabled:opacity-50",
-        variants[variant],
-        sizes[size],
-        className,
-      )}
+      data-static={isStatic ? "" : undefined}
+      className={cn("btn", `btn-${variant}`, sizeClass[size], className)}
       {...props}
     />
   );
+});
+
+export interface IconButtonProps extends Omit<ButtonProps, "size" | "aria-label"> {
+  /** Accessible name; also shown as the native tooltip. */
+  label: string;
+  size?: "xs" | "sm" | "md";
 }
+
+/** Square icon-only button with a required accessible label. */
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, size = "sm", variant = "ghost", title, ...props },
+  ref,
+) {
+  return <Button ref={ref} variant={variant} size={`icon-${size}`} aria-label={label} title={title ?? label} {...props} />;
+});

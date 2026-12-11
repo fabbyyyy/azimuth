@@ -20,17 +20,33 @@ export function buildChartOption(result: SqlQueryResult, chart: ChartConfig, isD
   const xi = idx(chart.x_column);
   const yCols = chart.y_columns.filter((y) => idx(y) >= 0);
   const si = chart.series_column ? idx(chart.series_column) : -1;
-  const fg = isDark ? "#ececef" : "#18181b";
-  const muted = isDark ? "#8d8d98" : "#6b6b76";
-  const line = isDark ? "#232329" : "#e4e4e8";
+  const t = isDark
+    ? { fg: "#ededef", muted: "#7f7f88", line: "rgba(255,255,255,0.09)", split: "rgba(255,255,255,0.06)", surface: "#111113", elevated: "#18181b" }
+    : { fg: "#18181b", muted: "#6f6f78", line: "rgba(0,0,0,0.09)", split: "rgba(0,0,0,0.06)", surface: "#ffffff", elevated: "#ffffff" };
+  const { fg, muted } = t;
+  const line = t.line;
 
   const base: echarts.EChartsOption = {
     color: PALETTE,
     backgroundColor: "transparent",
+    animationDuration: 300,
+    animationEasing: "cubicOut",
+    animationDurationUpdate: 200,
+    animationEasingUpdate: "cubicOut",
     textStyle: { color: fg, fontFamily: "Inter Variable, Inter, system-ui, sans-serif" },
     title: chart.title ? { text: chart.title, left: 8, top: 4, textStyle: { fontSize: 13, fontWeight: 600, color: fg } } : undefined,
-    tooltip: { trigger: chart.chart_type === "pie" || chart.chart_type === "scatter" ? "item" : "axis", confine: true },
-    legend: { type: "scroll", bottom: 0, textStyle: { color: muted } },
+    tooltip: {
+      trigger: chart.chart_type === "pie" || chart.chart_type === "scatter" ? "item" : "axis",
+      confine: true,
+      backgroundColor: t.elevated,
+      borderColor: line,
+      borderWidth: 1,
+      padding: [6, 10],
+      textStyle: { color: fg, fontSize: 12 },
+      extraCssText: `border-radius:8px;box-shadow:${isDark ? "0 8px 24px -4px rgba(0,0,0,0.6)" : "0 8px 24px -6px rgba(0,0,0,0.14)"};`,
+      axisPointer: { lineStyle: { color: isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)" }, shadowStyle: { color: isDark ? "rgba(255,255,255,0.04)" : "rgba(0,0,0,0.035)" } },
+    },
+    legend: { type: "scroll", bottom: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, textStyle: { color: muted }, pageTextStyle: { color: muted } },
     grid: { left: 12, right: 16, top: chart.title ? 40 : 16, bottom: 36, containLabel: true },
   };
 
@@ -44,7 +60,7 @@ export function buildChartOption(result: SqlQueryResult, chart: ChartConfig, isD
         {
           type: "pie",
           radius: ["38%", "68%"],
-          itemStyle: { borderColor: isDark ? "#111114" : "#fff", borderWidth: 2 },
+          itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 3 },
           label: { color: muted },
           data: result.rows.map((r) => ({ name: label(r[xi]), value: yi >= 0 ? (toNumber(r[yi]) ?? 0) : 0 })),
         },
@@ -54,8 +70,9 @@ export function buildChartOption(result: SqlQueryResult, chart: ChartConfig, isD
 
   const axis = {
     axisLine: { lineStyle: { color: line } },
+    axisTick: { lineStyle: { color: line } },
     axisLabel: { color: muted },
-    splitLine: { lineStyle: { color: line } },
+    splitLine: { lineStyle: { color: t.split } },
   };
 
   if (chart.chart_type === "scatter") {
