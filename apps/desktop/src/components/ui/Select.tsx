@@ -83,7 +83,7 @@ function collect(children: ReactNode, out: Entry[], groupDisabled = false) {
 
 const GAP = 4;
 const EDGE = 8;
-const MAX_LIST_H = 256;
+const MAX_LIST_H = 340;
 
 interface Placement {
   side: "bottom" | "top";
