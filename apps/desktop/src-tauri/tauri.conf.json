@@ -63,6 +63,21 @@
       "infoPlist": "Info.plist",
       "files": {
         "Resources/Assets.car": "icons/Assets.car"
+      },
+      "dmg": {
+        "background": "../../../assets/dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 185,
+          "y": 176
+        },
+        "applicationFolderPosition": {
+          "x": 475,
+          "y": 176
+        }
       }
     },
     "windows": {
