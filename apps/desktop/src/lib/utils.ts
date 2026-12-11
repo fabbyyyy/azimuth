@@ -61,3 +61,56 @@ export function shortPath(path: string, segments = 2): string {
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 export const modKey = isMac ? "⌘" : "Ctrl";
+
+/** Last path segment ("file.csv"). */
+export function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** Mirror of `sql_util::sanitize_identifier` for UI previews and defaults. */
+export function sanitizeIdentifier(raw: string): string {
+  let out = "";
+  let lastUs = false;
+  for (const ch of raw.trim()) {
+    if (/[A-Za-z0-9]/.test(ch)) {
+      out += ch;
+      lastUs = false;
+    } else if (!lastUs) {
+      out += "_";
+      lastUs = true;
+    }
+  }
+  out = out.replace(/^_+|_+$/g, "") || "table";
+  if (/^[0-9]/.test(out)) out = `t_${out}`;
+  return out;
+}
+
+/** Default table name from a file path ("LTE cells.csv" → "LTE_cells"). */
+export function tableNameFromPath(path: string): string {
+  return sanitizeIdentifier(baseName(path).replace(/\.[^.]+$/, ""));
+}
+
+/** Split comma/newline separated text into trimmed, non-empty items. */
+export function splitList(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** Quote a DuckDB identifier when needed. */
+export function quoteIdent(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+}
+
+/** Ensure `path` ends with `.ext` (case-insensitive). */
+export function withExtension(path: string, ext: string): string {
+  return path.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? path : `${path}.${ext}`;
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return d.toLocaleString([], { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+}

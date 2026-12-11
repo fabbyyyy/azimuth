@@ -1,5 +1,17 @@
-import { Database, FlaskConical, FolderOpen, FolderPlus, Moon, PanelBottom, PanelLeft, Sun, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Database,
+  FileInput,
+  FlaskConical,
+  FolderOpen,
+  FolderPlus,
+  Moon,
+  PanelBottom,
+  PanelLeft,
+  SquareTerminal,
+  Sun,
+  X,
+} from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { JobsDrawer } from "@/components/JobsDrawer";
 import { ProjectModal } from "@/components/ProjectModal";
@@ -10,36 +22,93 @@ import { useJobs } from "@/hooks/useJobs";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useProject } from "@/hooks/useProject";
 import { useTheme } from "@/hooks/useTheme";
+import { AppContext, ToastStack, useToasts, type AppContextValue, type NavIntent } from "@/lib/appContext";
 import { MODULE_BY_ID, MODULES, type ModuleId } from "@/lib/modules";
 import { api, inTauri } from "@/lib/tauri";
 import type { AppInfo } from "@/lib/types";
 import { modKey, shortPath } from "@/lib/utils";
-import { FormatsTable } from "@/modules/FormatsTable";
-import { ModulePlaceholder } from "@/modules/ModulePlaceholder";
+import { Spinner } from "@/components/ui/controls";
+import { ParseView } from "@/modules/ParseView";
 import { SettingsView } from "@/modules/SettingsView";
+
+// Heavy modules (CodeMirror, ECharts, MapLibre + deck.gl) load on demand.
+const ExplorerView = lazy(() => import("@/modules/ExplorerView").then((m) => ({ default: m.ExplorerView })));
+const SqlStudioView = lazy(() => import("@/modules/SqlStudioView").then((m) => ({ default: m.SqlStudioView })));
+const ReportsView = lazy(() => import("@/modules/ReportsView").then((m) => ({ default: m.ReportsView })));
+const ScriptStudioView = lazy(() => import("@/modules/ScriptStudioView").then((m) => ({ default: m.ScriptStudioView })));
+const BaselineView = lazy(() => import("@/modules/BaselineView").then((m) => ({ default: m.BaselineView })));
+const TelecomLibView = lazy(() => import("@/modules/TelecomLibView").then((m) => ({ default: m.TelecomLibView })));
+const GisView = lazy(() => import("@/modules/GisView").then((m) => ({ default: m.GisView })));
+const UtilitiesView = lazy(() => import("@/modules/UtilitiesView").then((m) => ({ default: m.UtilitiesView })));
 
 export default function App() {
   const theme = useTheme();
   const project = useProject();
   const jobs = useJobs(project.active?.path ?? null);
+  const toasts = useToasts();
 
-  const [moduleId, setModuleId] = usePersistentState<ModuleId>("azimuth.module", "parse");
+  const [storedModule, setModuleId] = usePersistentState<ModuleId>("azimuth.module", "parse");
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistentState("azimuth.sidebarCollapsed", false);
   const [jobsOpen, setJobsOpen] = usePersistentState("azimuth.jobsOpen", false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [navSeq, setNavSeq] = useState(0);
+  const intentRef = useRef<NavIntent | null>(null);
 
   useEffect(() => {
     if (inTauri()) void api.getAppInfo().then(setAppInfo).catch(() => {});
   }, []);
 
-  const module = MODULE_BY_ID[moduleId] ?? MODULE_BY_ID.parse;
+  const module = MODULE_BY_ID[storedModule] ?? MODULE_BY_ID.parse;
+
+  const navigate = useCallback(
+    (id: ModuleId, intent?: NavIntent) => {
+      intentRef.current = intent ?? null;
+      setModuleId(id);
+      // Remount the target view so it picks up the intent even if already active.
+      if (intent) setNavSeq((n) => n + 1);
+    },
+    [setModuleId],
+  );
+
+  const takeIntent = useCallback(<K extends NavIntent["kind"]>(kind: K) => {
+    const cur = intentRef.current;
+    if (cur && cur.kind === kind) {
+      intentRef.current = null;
+      return cur as Extract<NavIntent, { kind: K }>;
+    }
+    return null;
+  }, []);
+
+  const openJobs = useCallback(() => setJobsOpen(true), [setJobsOpen]);
 
   const runSelfTest = useCallback(() => {
     setJobsOpen(true);
     void jobs.runSelfTest();
   }, [jobs, setJobsOpen]);
+
+  const ctx = useMemo<AppContextValue>(
+    () => ({
+      project: project.active,
+      appInfo,
+      isDark: theme.isDark,
+      openProjects: () => setProjectsOpen(true),
+      createProjectQuick: () => setProjectsOpen(true),
+      openProjectDialog: () => void project.openProjectDialog(),
+      navigate,
+      takeIntent,
+      openJobs,
+      notify: toasts.notify,
+    }),
+    [project, appInfo, theme.isDark, navigate, takeIntent, openJobs, toasts.notify],
+  );
+
+  // Surface project errors (e.g. failed open) as toasts.
+  useEffect(() => {
+    if (project.error && !projectsOpen) toasts.notify(project.error, "error");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.error]);
 
   // Global shortcuts.
   useHotkey("mod+k", () => setPaletteOpen((o) => !o));
@@ -114,6 +183,22 @@ export default function App() {
           ]
         : []),
       {
+        id: "action-parse",
+        label: "Parse network dumps…",
+        group: "Actions",
+        icon: FileInput,
+        keywords: "import ericsson huawei nokia zte xml",
+        run: () => setModuleId("parse"),
+      },
+      {
+        id: "action-new-query",
+        label: "New SQL query",
+        group: "Actions",
+        icon: SquareTerminal,
+        keywords: "sql duckdb editor tab",
+        run: () => navigate("sql", { kind: "sql", sql: "SELECT *\nFROM " }),
+      },
+      {
         id: "theme",
         label: theme.isDark ? "Switch to light mode" : "Switch to dark mode",
         group: "View",
@@ -148,48 +233,88 @@ export default function App() {
       },
     ];
     return [...nav, ...actions];
-  }, [project, theme, jobsOpen, sidebarCollapsed, runSelfTest, setModuleId, setJobsOpen, setSidebarCollapsed]);
+  }, [project, theme, jobsOpen, sidebarCollapsed, runSelfTest, navigate, setModuleId, setJobsOpen, setSidebarCollapsed]);
+
+  const viewKey = `${module.id}:${project.active?.path ?? "none"}:${navSeq}`;
 
   return (
-    <div className="flex h-full flex-col">
-      <TopBar
-        project={project.active}
-        runningJobs={jobs.running.length}
-        isDark={theme.isDark}
-        onOpenProjects={() => setProjectsOpen(true)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onToggleTheme={theme.toggle}
-        onToggleJobs={() => setJobsOpen(true)}
-      />
-      <div className="flex min-h-0 flex-1">
-        <Sidebar
-          active={module.id}
-          collapsed={sidebarCollapsed}
-          onSelect={setModuleId}
-          onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+    <AppContext.Provider value={ctx}>
+      <div className="flex h-full flex-col">
+        <TopBar
+          project={project.active}
+          runningJobs={jobs.running.length}
+          isDark={theme.isDark}
+          onOpenProjects={() => setProjectsOpen(true)}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onToggleTheme={theme.toggle}
+          onToggleJobs={() => setJobsOpen(true)}
         />
-        <main className="flex min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {module.id === "settings" ? (
-              <SettingsView appInfo={appInfo} theme={theme.preference} onThemeChange={theme.setPreference} />
-            ) : (
-              <ModulePlaceholder
-                key={module.id}
-                module={module}
-                project={project.active}
-                onOpenProjects={() => setProjectsOpen(true)}
-                onRunSelfTest={runSelfTest}
+        <div className="flex min-h-0 flex-1">
+          <Sidebar
+            active={module.id}
+            collapsed={sidebarCollapsed}
+            onSelect={setModuleId}
+            onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+          />
+          <main className="flex min-w-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 overflow-hidden" key={viewKey}>
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted">
+                    <Spinner /> Loading {module.label}…
+                  </div>
+                }
               >
-                {module.id === "parse" && appInfo && <FormatsTable formats={appInfo.vendor_formats} />}
-              </ModulePlaceholder>
-            )}
-          </div>
-          <JobsDrawer open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} controller={jobs} />
-        </main>
-      </div>
+                <ModuleView id={module.id} appInfo={appInfo} theme={theme} onRunSelfTest={runSelfTest} />
+              </Suspense>
+            </div>
+            <JobsDrawer open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} controller={jobs} />
+          </main>
+        </div>
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
-      <ProjectModal open={projectsOpen} onClose={() => setProjectsOpen(false)} project={project} />
-    </div>
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+        <ProjectModal open={projectsOpen} onClose={() => setProjectsOpen(false)} project={project} />
+        <ToastStack toasts={toasts.toasts} onDismiss={toasts.dismiss} />
+      </div>
+    </AppContext.Provider>
   );
+}
+
+function ModuleView({
+  id,
+  appInfo,
+  theme,
+  onRunSelfTest,
+}: {
+  id: ModuleId;
+  appInfo: AppInfo | null;
+  theme: ReturnType<typeof useTheme>;
+  onRunSelfTest: () => void;
+}) {
+  switch (id) {
+    case "parse":
+      return <ParseView />;
+    case "explorer":
+      return <ExplorerView />;
+    case "sql":
+      return <SqlStudioView />;
+    case "reports":
+      return <ReportsView />;
+    case "scripts":
+      return <ScriptStudioView />;
+    case "baseline":
+      return <BaselineView />;
+    case "telecomlib":
+      return <TelecomLibView />;
+    case "gis":
+      return <GisView />;
+    case "utilities":
+      return <UtilitiesView />;
+    case "settings":
+      return (
+        <div className="h-full overflow-y-auto">
+          <SettingsView appInfo={appInfo} theme={theme.preference} onThemeChange={theme.setPreference} onRunSelfTest={onRunSelfTest} />
+        </div>
+      );
+  }
 }

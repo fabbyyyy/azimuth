@@ -1,17 +1,20 @@
-import { Check, LoaderCircle, Monitor, Moon, Plus, Sun, Trash2 } from "lucide-react";
+import { Check, FlaskConical, LoaderCircle, Monitor, Moon, Plus, Sun, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { Banner, Field, PathInput, Select } from "@/components/ui/controls";
 import type { ThemePreference } from "@/hooks/useTheme";
 import { MODULE_BY_ID } from "@/lib/modules";
-import { api, inTauri } from "@/lib/tauri";
-import type { AppInfo, OutputConfig, SavedOutputPreset } from "@/lib/types";
+import { api, inTauri, pickFolder } from "@/lib/tauri";
+import type { AppInfo, OutputConfig, SavedOutputPreset, UserPreferences, VendorFormat } from "@/lib/types";
 import { cn, formatRelative } from "@/lib/utils";
-import { ModuleHeader } from "./ModulePlaceholder";
+import { ModuleHeader } from "@/components/ModuleShell";
+import { FormatsTable } from "./FormatsTable";
 
 interface Props {
   appInfo: AppInfo | null;
   theme: ThemePreference;
   onThemeChange: (t: ThemePreference) => void;
+  onRunSelfTest: () => void;
 }
 
 const delimiterLabel = (d: string) => (d === "\t" ? "Tab" : d === " " ? "Space" : d);
@@ -40,7 +43,25 @@ function Section({ title, children, aside }: { title: string; children: React.Re
   );
 }
 
-export function SettingsView({ appInfo, theme, onThemeChange }: Props) {
+export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: Props) {
+  const [prefs, setPrefs] = useState<UserPreferences | null>(null);
+  const [prefsSaved, setPrefsSaved] = useState(false);
+
+  useEffect(() => {
+    if (inTauri()) void api.getPreferences().then(setPrefs).catch(() => {});
+  }, []);
+
+  const savePrefs = async (next: UserPreferences) => {
+    setPrefs(next);
+    try {
+      setPrefs(await api.updatePreferences(next));
+      setPrefsSaved(true);
+      window.setTimeout(() => setPrefsSaved(false), 1500);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const [presets, setPresets] = useState<SavedOutputPreset[]>([]);
   const [newName, setNewName] = useState("");
   const [baseId, setBaseId] = useState<string>("");
@@ -130,6 +151,41 @@ export function SettingsView({ appInfo, theme, onThemeChange }: Props) {
           </div>
         </Section>
 
+        <Section title="Defaults" aside={prefsSaved ? <span className="text-[11.5px] text-ok">Saved</span> : null}>
+          {prefs ? (
+            <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[2fr_1fr]">
+              <Field label="Default output directory" hint="Pre-filled in Parse & Import when no directory is set.">
+                <PathInput
+                  kind="folder"
+                  value={prefs.default_output_dir ?? ""}
+                  onChange={(v) => setPrefs({ ...prefs, default_output_dir: v || null })}
+                  onBrowse={() => void pickFolder({ title: "Default output directory" }).then((p) => p && void savePrefs({ ...prefs, default_output_dir: p }))}
+                />
+              </Field>
+              <Field label="Default vendor format">
+                <Select
+                  value={prefs.default_vendor}
+                  onChange={(e) => void savePrefs({ ...prefs, default_vendor: e.target.value as VendorFormat })}
+                >
+                  <option value="auto">Auto-detect</option>
+                  {appInfo?.vendor_formats.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <div className="md:col-span-2">
+                <Button size="sm" onClick={() => void savePrefs(prefs)}>
+                  Save defaults
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-3 text-[12.5px] text-faint">Preferences load from the desktop backend.</div>
+          )}
+        </Section>
+
         <Section
           title="Output presets"
           aside={<span className="text-[11.5px] text-faint">{presets.length} presets</span>}
@@ -188,6 +244,24 @@ export function SettingsView({ appInfo, theme, onThemeChange }: Props) {
             </Button>
           </form>
           {error && <div className="selectable border-t border-line px-4 py-2 text-[12px] text-danger">{error}</div>}
+        </Section>
+
+        {appInfo && (
+          <Section title="Supported formats" aside={<span className="text-[11.5px] text-faint">{appInfo.vendor_formats.length} parsers</span>}>
+            <FormatsTable formats={appInfo.vendor_formats} />
+          </Section>
+        )}
+
+        <Section title="Diagnostics">
+          <div className="flex items-center gap-3 p-4">
+            <p className="flex-1 text-[12.5px] text-muted">
+              Run a DuckDB self-test job to verify progress events, throughput reporting and cancellation in the Jobs drawer.
+            </p>
+            <Button size="sm" onClick={onRunSelfTest} disabled={!inTauri()}>
+              <FlaskConical className="size-3.5" /> Run self-test
+            </Button>
+          </div>
+          {!inTauri() && <Banner tone="warn" className="mx-4 mb-4">Backend unavailable in browser preview.</Banner>}
         </Section>
 
         <Section title="About">

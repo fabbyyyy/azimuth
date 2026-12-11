@@ -13,6 +13,8 @@ interface Props {
 
 export function Modal({ open, onClose, children, className, placement = "center", labelledBy }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -20,7 +22,7 @@ export function Modal({ open, onClose, children, className, placement = "center"
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -32,7 +34,7 @@ export function Modal({ open, onClose, children, className, placement = "center"
       window.removeEventListener("keydown", onKey, true);
       previous?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return (

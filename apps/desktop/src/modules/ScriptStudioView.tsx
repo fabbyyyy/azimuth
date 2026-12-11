@@ -1,0 +1,359 @@
+import { CircleCheck, CircleX, FileCode2, Play, RefreshCw, Square, TerminalSquare, Timer, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CodeEditor } from "@/components/CodeEditor";
+import { ModuleLayout } from "@/components/ModuleShell";
+import { Button } from "@/components/ui/Button";
+import { Badge, Banner, Field, Input, PathInput, Segmented, Select, Spinner, Toggle } from "@/components/ui/controls";
+import { useAction } from "@/hooks/useAction";
+import { useJobWatcher } from "@/hooks/useJobWatcher";
+import { usePersistentState } from "@/hooks/usePersistentState";
+import { useApp } from "@/lib/appContext";
+import { MODULE_BY_ID } from "@/lib/modules";
+import { api, FILTERS, pickFile } from "@/lib/tauri";
+import type { ScriptLanguage, ScriptRunRequest, ScriptRunResult, ScriptRuntime } from "@/lib/types";
+import { cn, formatDuration, modKey } from "@/lib/utils";
+
+const PY_CONNECT = `import os
+import duckdb
+
+# Azimuth exposes the project database to scripts through environment variables.
+db_path = os.environ["AZIMUTH_DB_PATH"]
+writable = os.environ.get("AZIMUTH_WRITE_ACCESS") == "1"
+con = duckdb.connect(db_path, read_only=not writable)
+`;
+
+const TEMPLATES: { id: string; label: string; language: ScriptLanguage; code: string }[] = [
+  {
+    id: "py-tables",
+    label: "Python · List project tables",
+    language: "python",
+    code: `${PY_CONNECT}
+rows = con.execute("""
+    SELECT table_name, estimated_size AS rows
+    FROM duckdb_tables()
+    WHERE NOT starts_with(table_name, '_azimuth')
+    ORDER BY table_name
+""").fetchall()
+
+print(f"{len(rows)} tables in {os.environ.get('AZIMUTH_PROJECT_NAME', 'project')}")
+for name, n in rows:
+    print(f"  {name:<40} {n:>12,}")
+`,
+  },
+  {
+    id: "py-query",
+    label: "Python · Query a table",
+    language: "python",
+    code: `${PY_CONNECT}
+TABLE = "EUtranCellFDD"  # change me
+
+df = con.execute(f'SELECT * FROM "{TABLE}" LIMIT 20').fetchdf()
+print(df.to_string())
+`,
+  },
+  {
+    id: "py-derived",
+    label: "Python · Create a derived table (needs write access)",
+    language: "python",
+    code: `${PY_CONNECT}
+if not writable:
+    raise SystemExit("Enable 'Write access' to create tables.")
+
+con.execute("""
+    CREATE OR REPLACE TABLE my_summary AS
+    SELECT table_name, estimated_size AS rows
+    FROM duckdb_tables()
+    WHERE NOT starts_with(table_name, '_azimuth')
+""")
+print("my_summary created:", con.execute("SELECT count(*) FROM my_summary").fetchone()[0], "rows")
+`,
+  },
+  {
+    id: "py-stdlib",
+    label: "Python · Environment check (no packages)",
+    language: "python",
+    code: `import os, platform, sys
+
+print("Python", sys.version.split()[0], "on", platform.platform())
+for key in ("AZIMUTH_DB_PATH", "AZIMUTH_PROJECT_NAME", "AZIMUTH_WRITE_ACCESS"):
+    print(f"{key} = {os.environ.get(key)}")
+`,
+  },
+  {
+    id: "sh-env",
+    label: "Shell · Inspect environment",
+    language: "shell",
+    code: `echo "Project: $AZIMUTH_PROJECT_NAME"
+echo "Database: $AZIMUTH_DB_PATH"
+echo "Write access: $AZIMUTH_WRITE_ACCESS"
+ls -lh "$AZIMUTH_DB_PATH"
+`,
+  },
+];
+
+export function ScriptStudioView() {
+  const app = useApp();
+  const action = useAction();
+  const [runtimes, setRuntimes] = useState<ScriptRuntime[] | null>(null);
+  const [runtimeKey, setRuntimeKey] = usePersistentState<string>("azimuth.scripts.runtime", "");
+  const [codeByLang, setCodeByLang] = usePersistentState<Record<ScriptLanguage, string>>("azimuth.scripts.code", {
+    python: TEMPLATES[0]!.code,
+    shell: TEMPLATES[4]!.code,
+  });
+  const [source, setSource] = usePersistentState<"editor" | "file">("azimuth.scripts.source", "editor");
+  const [filePath, setFilePath] = usePersistentState("azimuth.scripts.file", "");
+  const [args, setArgs] = useState("");
+  const [writeAccess, setWriteAccess] = useState(false);
+  const [timeout, setTimeoutSecs] = usePersistentState("azimuth.scripts.timeout", 120);
+  const [asJob, setAsJob] = usePersistentState("azimuth.scripts.asJob", true);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [result, setResult] = useState<ScriptRunResult | null>(null);
+  const [stream, setStream] = useState<"stdout" | "stderr">("stdout");
+
+  const detect = useCallback(async () => {
+    const r = await action.run("detect", () => api.detectScriptRuntimes());
+    if (r) {
+      setRuntimes(r);
+      setRuntimeKey((k) => (r.some((x) => (x.path ?? x.name) === k && x.available) ? k : (r.find((x) => x.available)?.path ?? r.find((x) => x.available)?.name ?? "")));
+    }
+  }, [action.run, setRuntimeKey]);
+  useEffect(() => void detect(), [detect]);
+
+  const runtime = useMemo(() => runtimes?.find((r) => (r.path ?? r.name) === runtimeKey) ?? null, [runtimes, runtimeKey]);
+  const language: ScriptLanguage = runtime?.language ?? "python";
+  const code = codeByLang[language] ?? "";
+
+  useJobWatcher(
+    (e) => e.job_id === jobId,
+    (e) => {
+      void api
+        .getJob(e.job_id)
+        .then((job) => {
+          const r = job.result as ScriptRunResult | null;
+          if (r) {
+            setResult(r);
+            setStream(r.stdout || !r.stderr ? "stdout" : "stderr");
+          } else if (job.status !== "completed") {
+            action.setError(job.error ?? `Script ${job.status}`);
+          }
+        })
+        .catch((err: Error) => action.setError(err.message))
+        .finally(() => setJobId(null));
+    },
+  );
+
+  const run = async () => {
+    const request: Partial<ScriptRunRequest> = {
+      language,
+      code: source === "editor" ? code : null,
+      file_path: source === "file" ? filePath.trim() : null,
+      args: args.trim() ? args.trim().split(/\s+/) : [],
+      interpreter: runtime?.path ?? null,
+      write_access: writeAccess,
+      timeout_secs: timeout > 0 ? timeout : null,
+    };
+    setResult(null);
+    if (asJob) {
+      const id = await action.run("run", () => api.startScriptJob(request));
+      if (id) {
+        setJobId(id);
+        app.notify("Script started as a background job", "info");
+      }
+    } else {
+      const r = await action.run("run", () => api.runLocalScript(request));
+      if (r) {
+        setResult(r);
+        setStream(r.stdout || !r.stderr ? "stdout" : "stderr");
+      }
+    }
+  };
+
+  const stop = async () => {
+    if (jobId) await action.run("stop", () => api.cancelJob(jobId));
+  };
+
+  const running = !!jobId || action.isBusy("run");
+  const canRun = !running && (source === "editor" ? code.trim().length > 0 : filePath.trim().length > 0) && (!runtimes || runtimes.some((r) => r.available));
+
+  return (
+    <ModuleLayout module={MODULE_BY_ID.scripts}>
+      <div className="flex h-full min-h-0 flex-col">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-end gap-3 border-b border-line bg-panel px-5 py-3">
+          <Field label="Runtime" className="w-[290px]">
+            <div className="flex gap-1.5">
+              <Select value={runtimeKey} onChange={(e) => setRuntimeKey(e.target.value)} className="flex-1">
+                {!runtimes && <option value="">Detecting…</option>}
+                {runtimes?.map((r) => (
+                  <option key={r.path ?? r.name} value={r.path ?? r.name} disabled={!r.available}>
+                    {r.name} {r.version ?? ""} {r.available ? "" : "(not found)"}
+                  </option>
+                ))}
+              </Select>
+              <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => void detect()} title="Re-detect runtimes" aria-label="Re-detect runtimes">
+                {action.isBusy("detect") ? <Spinner /> : <RefreshCw className="size-3.5" />}
+              </Button>
+            </div>
+          </Field>
+          <div className="flex h-8 items-center gap-1.5">
+            {runtime?.language === "python" &&
+              (runtime.duckdb_installed ? (
+                <Badge tone="ok">duckdb {runtime.duckdb_version}</Badge>
+              ) : (
+                <Badge tone="warn" title="pip install duckdb">
+                  duckdb package missing
+                </Badge>
+              ))}
+            {runtime && <Badge>{runtime.language}</Badge>}
+          </div>
+          <Field label="Starter template" className="w-[270px]">
+            <Select
+              value=""
+              onChange={(e) => {
+                const t = TEMPLATES.find((x) => x.id === e.target.value);
+                if (!t) return;
+                const target = runtimes?.find((r) => r.available && r.language === t.language);
+                if (target) setRuntimeKey(target.path ?? target.name);
+                setCodeByLang((c) => ({ ...c, [t.language]: t.code }));
+                setSource("editor");
+              }}
+            >
+              <option value="">Insert a template…</option>
+              {TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Timeout (s)" className="w-[96px]">
+            <Input type="number" min={0} value={timeout} onChange={(e) => setTimeoutSecs(Math.max(0, Number(e.target.value) || 0))} />
+          </Field>
+          <div className="flex flex-col gap-1.5 pb-0.5">
+            <Toggle checked={writeAccess} onChange={setWriteAccess} label="Write access" hint="Pauses the app's DB lock while running" />
+          </div>
+          <div className="flex flex-col gap-1.5 pb-0.5">
+            <Toggle checked={asJob} onChange={setAsJob} label="Run as job" hint="Cancellable, logs in Jobs drawer" />
+          </div>
+          <div className="ml-auto flex gap-1.5">
+            {jobId && (
+              <Button variant="danger" onClick={() => void stop()} className="border border-danger/30">
+                <Square className="size-3.5" /> Stop
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => void run()} disabled={!canRun} title={`Run (${modKey}+Enter)`}>
+              {running ? <Spinner /> : <Play className="size-3.5" />} Run
+            </Button>
+          </div>
+        </div>
+        {!app.project && (
+          <Banner tone="info" className="mx-5 mt-3">
+            No project is open — scripts still run, but <code className="font-mono">AZIMUTH_DB_PATH</code> won't be set.
+          </Banner>
+        )}
+        {action.error && <Banner className="mx-5 mt-3" onClose={() => action.setError(null)}>{action.error}</Banner>}
+
+        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
+          {/* Source */}
+          <div className="flex min-h-0 flex-col border-r border-line">
+            <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
+              <Segmented
+                size="sm"
+                value={source}
+                onChange={setSource}
+                options={[
+                  { value: "editor", label: "Editor" },
+                  { value: "file", label: "Script file" },
+                ]}
+              />
+              <Input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="arguments (optional)" className="ml-auto h-7 w-56 font-mono text-[11.5px]" />
+            </div>
+            {source === "editor" ? (
+              <div className="min-h-0 flex-1">
+                <CodeEditor
+                  value={code}
+                  onChange={(v) => setCodeByLang((c) => ({ ...c, [language]: v }))}
+                  language={language === "python" ? "python" : "shell"}
+                  isDark={app.isDark}
+                  onRun={() => canRun && void run()}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 p-4">
+                <Field label="Script path" hint={`Runs with ${runtime?.name ?? "the selected runtime"}.`}>
+                  <PathInput
+                    value={filePath}
+                    onChange={setFilePath}
+                    onBrowse={() => void pickFile({ title: "Choose a script", filters: FILTERS.scripts }).then((p) => p && setFilePath(p))}
+                    placeholder="/path/to/script.py"
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
+
+          {/* Output */}
+          <div className="flex min-h-0 flex-col bg-panel">
+            <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
+              <TerminalSquare className="size-3.5 text-accent" />
+              <span className="text-[12px] font-medium">Output</span>
+              {result && (
+                <>
+                  {result.success ? (
+                    <Badge tone="ok">
+                      <CircleCheck className="size-3" /> exit {result.exit_code ?? 0}
+                    </Badge>
+                  ) : (
+                    <Badge tone="danger">
+                      <CircleX className="size-3" /> exit {result.exit_code ?? "—"}
+                    </Badge>
+                  )}
+                  <Badge>
+                    <Timer className="size-3" /> {formatDuration(result.duration_ms)}
+                  </Badge>
+                  {result.timed_out && <Badge tone="warn">timed out</Badge>}
+                  {result.cancelled && <Badge tone="warn">cancelled</Badge>}
+                  {result.db_released && <Badge tone="live">DB lock released</Badge>}
+                </>
+              )}
+              {running && (
+                <Badge tone="live">
+                  <Spinner className="size-3" /> running
+                </Badge>
+              )}
+              <Segmented
+                size="sm"
+                className="ml-auto"
+                value={stream}
+                onChange={setStream}
+                options={[
+                  { value: "stdout", label: `stdout${result?.stdout_truncated ? " (truncated)" : ""}` },
+                  { value: "stderr", label: <span className={cn(result?.stderr && "text-danger")}>stderr{result?.stderr_truncated ? " (truncated)" : ""}</span> },
+                ]}
+              />
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {result ? (
+                <pre className={cn("selectable p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap", stream === "stderr" && "text-danger")}>
+                  {(stream === "stdout" ? result.stdout : result.stderr) || <span className="text-faint italic">(empty)</span>}
+                </pre>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center text-[12.5px] text-muted">
+                  <FileCode2 className="size-6 text-faint" />
+                  {running ? "Waiting for the script to finish…" : `Run a script to see its output. ${modKey}+Enter works inside the editor.`}
+                </div>
+              )}
+              {result?.interpreter && <div className="border-t border-line px-4 py-1.5 font-mono text-[10.5px] text-faint">{result.interpreter}</div>}
+            </div>
+          </div>
+        </div>
+        {runtimes && !runtimes.some((r) => r.available) && (
+          <Banner tone="warn" className="m-3">
+            <TriangleAlert className="mr-1 inline size-3.5" />
+            No Python or shell interpreter was found on this machine. Install Python 3 and click refresh.
+          </Banner>
+        )}
+      </div>
+    </ModuleLayout>
+  );
+}
