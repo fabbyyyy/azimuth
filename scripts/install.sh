@@ -30,6 +30,11 @@ case "$ARCH" in
     ;;
 esac
 
+if [ "$PLATFORM" = "darwin" ] && [ "$ARCH_NAME" != "arm64" ]; then
+  echo "Prebuilt macOS CLI binaries currently target Apple Silicon (arm64). Install via: cargo install --git https://github.com/$REPO azimuth-cli" >&2
+  exit 1
+fi
+
 if [ "$PLATFORM" = "linux" ] && [ "$ARCH_NAME" != "x64" ]; then
   echo "Prebuilt Linux CLI binaries currently target x86_64. Install via: cargo install --git https://github.com/$REPO azimuth-cli" >&2
   exit 1

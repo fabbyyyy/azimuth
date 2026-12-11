@@ -118,10 +118,6 @@ jobs:
             os: macos-latest
             rust_target: aarch64-apple-darwin
             bundles: dmg
-          - name: macos-x64
-            os: macos-latest
-            rust_target: x86_64-apple-darwin
-            bundles: dmg
           - name: windows-x64
             os: windows-latest
             rust_target: x86_64-pc-windows-msvc
@@ -216,10 +212,6 @@ jobs:
               DMG=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
               cp "${DMG}" "release-dist/Azimuth-${VERSION}-macos-arm64.dmg"
               ;;
-            macos-x64)
-              DMG=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
-              cp "${DMG}" "release-dist/Azimuth-${VERSION}-macos-x64.dmg"
-              ;;
             windows-x64)
               EXE=$(find "${BUNDLE_DIR}/nsis" -maxdepth 1 -name '*-setup.exe' | head -n 1)
               MSI=$(find "${BUNDLE_DIR}/msi" -maxdepth 1 -name '*.msi' | head -n 1)
@@ -255,11 +247,6 @@ jobs:
             rust_target: aarch64-apple-darwin
             archive: tar.gz
             smoke: true
-          - name: darwin-x64
-            os: macos-latest
-            rust_target: x86_64-apple-darwin
-            archive: tar.gz
-            smoke: false
           - name: linux-x64
             os: ubuntu-22.04
             rust_target: x86_64-unknown-linux-gnu
@@ -356,17 +343,13 @@ jobs:
           cat SHA256SUMS
 
           ARM_SHA=$(awk "/Azimuth-${VERSION}-macos-arm64\.dmg$/ {print \$1}" SHA256SUMS)
-          X64_SHA=$(awk "/Azimuth-${VERSION}-macos-x64\.dmg$/ {print \$1}" SHA256SUMS)
 
           cat > azimuth.rb <<EOF
           cask "azimuth" do
-            arch arm: "arm64", intel: "x64"
-
             version "${VERSION}"
-            sha256 arm:   "${ARM_SHA}",
-                   intel: "${X64_SHA}"
+            sha256 "${ARM_SHA}"
 
-            url "https://github.com/${REPO}/releases/download/v#{version}/Azimuth-#{version}-macos-#{arch}.dmg"
+            url "https://github.com/${REPO}/releases/download/v#{version}/Azimuth-#{version}-macos-arm64.dmg"
             name "Azimuth"
             desc "Local-first desktop workbench for mobile network CM/PM analytics"
             homepage "https://github.com/${REPO}"
@@ -377,6 +360,7 @@ jobs:
             end
 
             depends_on macos: ">= :big_sur"
+            depends_on arch: :arm64
 
             app "Azimuth.app"
 
@@ -460,7 +444,6 @@ jobs:
           | Platform | Architecture | Installer / Archive |
           | --- | --- | --- |
           | **macOS** | Apple Silicon (M1–M4) | \`Azimuth-${VERSION}-macos-arm64.dmg\` |
-          | **macOS** | Intel (x64) | \`Azimuth-${VERSION}-macos-x64.dmg\` |
           | **Windows** | x64 | \`Azimuth-${VERSION}-windows-x64-setup.exe\` / \`Azimuth-${VERSION}-windows-x64.msi\` |
           | **Linux** | x86_64 | \`Azimuth-${VERSION}-linux-x86_64.AppImage\` / \`Azimuth-${VERSION}-linux-amd64.deb\` |
           | **CLI** | macOS / Linux / Windows | \`azimuth-cli-${VERSION}-*.tar.gz\` / \`.zip\` |
