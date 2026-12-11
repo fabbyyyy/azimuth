@@ -43,7 +43,6 @@ Download the latest installer from [GitHub Releases](https://github.com/fabbyyyy
 | Platform | Architecture | Download |
 | --- | --- | --- |
 | **macOS** | Apple Silicon (M1–M4) | `Azimuth-<version>-macos-arm64.dmg` |
-| **macOS** | Intel (x64) | `Azimuth-<version>-macos-x64.dmg` |
 | **Windows** | x64 | `Azimuth-<version>-windows-x64-setup.exe` or `.msi` |
 | **Linux** | x86_64 | `Azimuth-<version>-linux-x86_64.AppImage` or `.deb` |
 

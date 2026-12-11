@@ -27,7 +27,6 @@ Azimuth builds and publishes desktop installers (macOS, Windows, Linux) and stan
 | Asset | Platform |
 | --- | --- |
 | `Azimuth-<ver>-macos-arm64.dmg` | macOS Apple Silicon (M1–M4) |
-| `Azimuth-<ver>-macos-x64.dmg` | macOS Intel (x64) |
 | `Azimuth-<ver>-windows-x64-setup.exe` | Windows x64 (NSIS installer, per-user) |
 | `Azimuth-<ver>-windows-x64.msi` | Windows x64 (MSI installer) |
 | `Azimuth-<ver>-linux-x86_64.AppImage` | Linux x86_64 portable AppImage |
