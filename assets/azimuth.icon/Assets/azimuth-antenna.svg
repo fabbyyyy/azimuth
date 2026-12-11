@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <!-- Titanium-silver horizontal arm gradient -->
+    <linearGradient id="metal-v" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#C6D1E0" />
+      <stop offset="18%" stop-color="#ACB9CB" />
+      <stop offset="70%" stop-color="#8A98AD" />
+      <stop offset="100%" stop-color="#6E7C91" />
+    </linearGradient>
+
+    <!-- Diagonal strut gradient (local rotated coordinates) -->
+    <linearGradient id="strut-v" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#C9D4E3" />
+      <stop offset="22%" stop-color="#ABB8CA" />
+      <stop offset="75%" stop-color="#8896AB" />
+      <stop offset="100%" stop-color="#6B798E" />
+    </linearGradient>
+
+    <!-- Pivot joint gradients -->
+    <linearGradient id="joint-outer" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#C9D4E2" />
+      <stop offset="52%" stop-color="#9BA8BC" />
+      <stop offset="100%" stop-color="#6B798D" />
+    </linearGradient>
+
+    <linearGradient id="joint-inner" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#BCC8D8" />
+      <stop offset="55%" stop-color="#96A4B8" />
+      <stop offset="100%" stop-color="#748297" />
+    </linearGradient>
+
+    <!-- Clevis / mount hardware gradient -->
+    <linearGradient id="clevis-v" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#BAC6D6" />
+      <stop offset="48%" stop-color="#919FB3" />
+      <stop offset="100%" stop-color="#6C7A8F" />
+    </linearGradient>
+
+    <!-- Porcelain-white sector antenna radome body (smooth continuous sheen, perpendicular to 11.4° tilt) -->
+    <linearGradient id="radome-body" x1="0" y1="0.40" x2="1" y2="0.60">
+      <stop offset="0%" stop-color="#E1E8F2" />
+      <stop offset="8%" stop-color="#EDF2F8" />
+      <stop offset="58%" stop-color="#F6F9FC" />
+      <stop offset="78%" stop-color="#FFFFFF" />
+      <stop offset="92%" stop-color="#EAEFF6" />
+      <stop offset="100%" stop-color="#D4DFEC" />
+    </linearGradient>
+
+    <!-- Top & bottom radome endcap gradient -->
+    <linearGradient id="radome-cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="58%" stop-color="#F1F5FA" />
+      <stop offset="100%" stop-color="#D9E2EE" />
+    </linearGradient>
+  </defs>
+
+  <!-- UPPER ARTICULATED DOWNTILT BRACKET -->
+  <g id="upper-bracket">
+    <!-- Diagonal mechanical downtilt strut from (158,385) to (309,279), drawn cleanly behind both joints -->
+    <g transform="translate(158 385) rotate(-35.07)">
+      <rect x="0" y="-16" width="184.5" height="32" rx="16" fill="url(#strut-v)" />
+      <rect x="18" y="-14.5" width="146" height="2" rx="1" fill="#E0E8F3" fill-opacity="0.55" />
+    </g>
+
+    <!-- Horizontal upper arm emerging cleanly from left edge -->
+    <rect x="0" y="369" width="158" height="32" fill="url(#metal-v)" />
+    <rect x="0" y="370.5" width="138" height="2" fill="#E0E8F3" fill-opacity="0.55" />
+
+    <!-- Flush rear mounting plate attached to panel -->
+    <polygon points="351,254 366,254 353,318 338,318" fill="url(#clevis-v)" />
+
+    <!-- Upper clevis lug wrapping cleanly around pivot (309,279) into rear plate -->
+    <path d="M 309,257 L 355,263 L 346,306 L 309,301 A 22,22 0 0,1 309,257 Z" fill="url(#clevis-v)" />
+
+    <!-- Left circular pivot joint (158, 385) -->
+    <circle cx="158" cy="385" r="25" fill="url(#joint-outer)" stroke="#556378" stroke-width="2" />
+    <circle cx="158" cy="385" r="16.5" fill="none" stroke="#5E6D83" stroke-width="2" />
+    <circle cx="158" cy="385" r="13.5" fill="url(#joint-inner)" />
+    <circle cx="158" cy="385" r="13.5" fill="none" stroke="#D7E0EC" stroke-opacity="0.45" stroke-width="1" />
+
+    <!-- Upper clevis pivot pin (309, 279) -->
+    <circle cx="309" cy="279" r="12.5" fill="url(#joint-inner)" stroke="#5E6D83" stroke-width="2" />
+    <circle cx="309" cy="279" r="9.5" fill="none" stroke="#D7E0EC" stroke-opacity="0.45" stroke-width="1" />
+  </g>
+
+  <!-- LOWER PIVOT BRACKET -->
+  <g id="lower-bracket">
+    <!-- Flush rear mounting plate attached to lower panel -->
+    <polygon points="256,729 270,729 257,793 243,793" fill="url(#clevis-v)" />
+
+    <!-- Recessed dark clevis pocket -->
+    <polygon points="206,733 257,733 246,790 206,790" fill="#232D3D" />
+
+    <!-- Top clevis flange -->
+    <rect x="202" y="731" width="56" height="12" rx="4" fill="url(#clevis-v)" />
+    <rect x="205" y="732.2" width="50" height="1.8" rx="0.9" fill="#E0E8F3" fill-opacity="0.45" />
+
+    <!-- Bottom clevis flange (joins flush into angled rear plate) -->
+    <path d="M 206,779 H 251 L 248.5,791 H 206 A 4,4 0 0,1 202,787 V 783 A 4,4 0 0,1 206,779 Z" fill="url(#clevis-v)" />
+    <rect x="205" y="780.2" width="43" height="1.6" rx="0.8" fill="#E0E8F3" fill-opacity="0.35" />
+
+    <!-- Horizontal lower mounting arm slotting cleanly into clevis -->
+    <path d="M 0,745 H 232 A 5,5 0 0,1 237,750 V 772 A 5,5 0 0,1 232,777 H 0 Z" fill="url(#metal-v)" />
+    <rect x="0" y="746.5" width="232" height="2" fill="#E0E8F3" fill-opacity="0.55" />
+
+    <!-- Subtle vertical pivot pin seam -->
+    <rect x="219" y="743" width="3" height="36" rx="1.5" fill="#5A687E" fill-opacity="0.55" />
+  </g>
+
+  <!-- TILTED CELLULAR SECTOR ANTENNA PANEL (MECHANICAL DOWNTILT ~11.4 deg) -->
+  <g id="antenna-panel">
+    <!-- Main fiberglass radome body -->
+    <polygon points="377.5,180 509.5,180 376.1,842 244.1,842" fill="url(#radome-body)" />
+
+    <!-- Subtle top & bottom cap underside shadows -->
+    <polygon points="377.5,180 509.5,180 507.5,190 375.5,190" fill="#B4C2D4" fill-opacity="0.36" />
+    <polygon points="246.1,832 378.1,832 376.1,842 244.1,842" fill="#B4C2D4" fill-opacity="0.30" />
+
+    <!-- Top endcap -->
+    <rect x="372" y="162" width="144" height="20" rx="8" fill="url(#radome-cap)" />
+    <rect x="378" y="163.5" width="132" height="2.2" rx="1.1" fill="#FFFFFF" fill-opacity="0.85" />
+
+    <!-- Bottom endcap -->
+    <rect x="238" y="840" width="144" height="20" rx="8" fill="url(#radome-cap)" />
+    <rect x="244" y="841.5" width="132" height="2" rx="1" fill="#FFFFFF" fill-opacity="0.7" />
+  </g>
+</svg>
