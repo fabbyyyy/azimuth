@@ -172,6 +172,7 @@ jobs:
         run: pnpm --dir apps/desktop install --frozen-lockfile
 
       - name: Build Tauri desktop bundles
+        shell: bash
         env:
           # Optional Apple Developer signing & notarization (safe to leave unset)
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -185,6 +186,18 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
+          set -euo pipefail
+          # Tauri treats empty APPLE_* env vars as present; unset any blank ones
+          # so unsigned builds succeed when signing secrets are not configured.
+          for var in \
+            APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER \
+            APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          do
+            if [ -z "${!var:-}" ]; then
+              unset "$var"
+            fi
+          done
           pnpm --dir apps/desktop tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
 
       - name: Collect and normalize bundle filenames
