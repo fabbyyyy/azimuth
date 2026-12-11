@@ -4,7 +4,7 @@ Azimuth is an open-source desktop application and CLI for parsing, querying, aud
 
 Working with multi-gigabyte RAN dumps usually means juggling slow scripts, Java runtimes, or external database servers. Azimuth brings those workflows into a single local-first native app built with Rust, Tauri, and embedded DuckDB—so your network data stays on your machine and runs fast without extra setup.
 
-> **Status:** Azimuth is in active early development. The core workspace, streaming parsers, and CLI are currently being built.
+> **Note:** Azimuth is an open-source local-first tool. All parsing, DuckDB queries, auditing, and GIS rendering run directly on your machine with no external runtime dependencies.
 
 ## Key Features
 
@@ -32,19 +32,19 @@ Working with multi-gigabyte RAN dumps usually means juggling slow scripts, Java 
 - Native KML/KMZ generator with polygonal antenna sectors grouped by technology, plus a multi-CSV to Excel workbook combiner.
 
 ### Command-Line Interface
-- Companion CLI (`parse`, `inspect`, `convert`) for batch processing, headless automation, and repeatable pipelines.
+- Companion CLI (`parse`, `inspect`, `convert`, `query`, `audit`, `bench`) for batch processing, headless automation, and repeatable pipelines.
 
 ## Supported Formats
 
 | Vendor | Format | Domain | Status |
 | --- | --- | --- | --- |
-| Ericsson | BulkCM XML | CM | Priority |
-| Huawei | CFGMML | CM | Priority |
-| Huawei | GExport XML | CM | Priority |
-| Nokia | RAML XML | CM | Planned |
-| ZTE | BulkCM / XLS | CM | Planned |
-| Ericsson | CNAIv2 | CM | Planned |
-| 3GPP / Multi-vendor | `measCollec` XML | PM | Planned |
+| Ericsson | BulkCM XML | CM | Supported |
+| Huawei | CFGMML | CM | Supported |
+| Huawei | GExport XML | CM | Supported |
+| Nokia | RAML XML | CM | Supported |
+| ZTE | BulkCM XML / XLSX / CSV | CM | Supported |
+| Ericsson | CNAIv2 | CM | Supported |
+| 3GPP / Multi-vendor | `measCollec` XML | PM | Supported |
 
 ## Architecture
 
@@ -64,19 +64,51 @@ azimuth/
 - **UI:** React, TypeScript, Vite, Tailwind CSS, TanStack Table & Virtual, CodeMirror 6, Apache ECharts, MapLibre GL + Deck.gl
 - **Local-first by design:** No accounts, no telemetry, no external database server, and no cloud uploads required.
 
-## Development
+## Quick Start
 
-Prerequisites: Rust (stable), Node.js 20+, and pnpm. The first build compiles the bundled DuckDB C++ sources, which takes a few minutes.
+Prerequisites: Rust (stable), Node.js 20+, and `pnpm`. The first build compiles the bundled DuckDB C++ sources, which takes a few minutes and is cached afterwards.
+
+### Desktop App
 
 ```bash
-# Rust workspace
-cargo test --workspace            # parsers contract, engine (DuckDB workspace + jobs), CLI
-cargo run -p azimuth-cli -- --help
-
-# Desktop app (Tauri v2 + React)
 pnpm --dir apps/desktop install
-pnpm --dir apps/desktop tauri dev   # launches the desktop app
+pnpm --dir apps/desktop tauri dev     # run desktop app in development
+pnpm --dir apps/desktop tauri build   # package native installer (.dmg / .msi / .AppImage / .deb)
+```
+
+### CLI Examples
+
+```bash
+# Inspect an archive or folder before parsing
+cargo run -p azimuth-cli -- inspect ./network_dump.zip
+
+# Parse with custom delimiter, UTF-8 BOM (Excel), and sorted columns
+cargo run -p azimuth-cli -- parse ./network_dump.zip \
+  -o ./out --delimiter semicolon --utf8-bom --column-order keys-first
+
+# Parse directly into a DuckDB project and query with SQL
+cargo run -p azimuth-cli -- parse ./network_dump.zip --db ./network.duckdb --snapshot 2026-01-15
+cargo run -p azimuth-cli -- query ./network.duckdb "SELECT COUNT(*) FROM EUtranCellFDD"
+
+# Convert cell data to Google Earth KMZ or combine multiple CSVs into Excel
+cargo run -p azimuth-cli -- convert kml ./cells.csv -o ./network.kmz
+cargo run -p azimuth-cli -- convert csv-to-xlsx ./out/*.csv -o ./workbook.xlsx
+
+# Run a baseline audit or snapshot diff
+cargo run -p azimuth-cli -- audit baseline ./network.duckdb --rules ./golden_rules.csv -o ./audit.xlsx
+cargo run -p azimuth-cli -- audit diff ./network.duckdb --left cell_day1 --right cell_day2 -o ./diff.xlsx
+
+# Run the built-in synthetic throughput benchmark
+cargo run --release -p azimuth-cli -- bench --sites 1000 --cells-per-site 6
+```
+
+### Tests & Checks
+
+```bash
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 pnpm --dir apps/desktop typecheck
+pnpm --dir apps/desktop build
 ```
 
 ## Contributing
