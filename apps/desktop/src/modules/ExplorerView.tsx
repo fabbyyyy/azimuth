@@ -59,8 +59,13 @@ function Explorer() {
 
   const loadTables = useCallback(async () => {
     const r = await listAction.run("tables", () => api.listTables());
-    if (r) setTables(r);
-  }, [listAction.run]);
+    if (r) {
+      setTables(r);
+      // The persisted selection may belong to another project (or a dropped
+      // table) — clear it when it is not in this project's table list.
+      setActive((cur) => (cur && !r.some((t) => t.name === cur) ? null : cur));
+    }
+  }, [listAction.run, setActive]);
 
   useEffect(() => {
     const intent = app.takeIntent("explorer-table");
@@ -103,11 +108,11 @@ function Explorer() {
                 <span className="truncate font-mono text-[12px] font-medium">{t.name}</span>
                 <span className="ml-auto shrink-0 text-[11px] text-muted tabular-nums">{formatNumber(t.row_count)}</span>
               </span>
-              {(t.snapshot_tag || t.vendor || t.table_type !== "BASE TABLE") && (
+              {(t.snapshot_tag || t.vendor || t.table_type === "view") && (
                 <span className="flex gap-1 pl-5">
                   {t.snapshot_tag && <Badge tone="accent">{t.snapshot_tag}</Badge>}
                   {t.vendor && <Badge>{t.vendor}</Badge>}
-                  {t.table_type && t.table_type !== "BASE TABLE" && <Badge tone="live">{t.table_type.toLowerCase()}</Badge>}
+                  {t.table_type === "view" && <Badge tone="live">{t.table_type.toLowerCase()}</Badge>}
                 </span>
               )}
             </button>

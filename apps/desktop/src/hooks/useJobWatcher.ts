@@ -1,10 +1,15 @@
 import { useEffect, useRef } from "react";
-import { onJobEvent } from "@/lib/tauri";
-import { isTerminal, type JobEvent } from "@/lib/types";
+import { api, onJobEvent } from "@/lib/tauri";
+import { isTerminal, type JobEvent, type JobInfo } from "@/lib/types";
 
 /**
  * Calls `onSettled` when a job matching `filter` reaches a terminal state
  * (completed / failed / cancelled).
+ *
+ * Note: a job can finish before the caller has recorded its id (fast jobs emit
+ * their terminal event while `start_*_job` is still resolving). Callers should
+ * pair this with {@link fetchIfTerminal} right after starting a job and guard
+ * against handling the same job twice.
  */
 export function useJobWatcher(filter: (e: JobEvent) => boolean, onSettled: (e: JobEvent) => void) {
   const filterRef = useRef(filter);
@@ -28,4 +33,18 @@ export function useJobWatcher(filter: (e: JobEvent) => boolean, onSettled: (e: J
       unlisten?.();
     };
   }, []);
+}
+
+/**
+ * Fetches a job and returns it only when it has already reached a terminal
+ * state (`null` while still pending/running or when the lookup fails). Used to
+ * close the race where a fast job's terminal event fires before its id is known.
+ */
+export async function fetchIfTerminal(id: string): Promise<JobInfo | null> {
+  try {
+    const job = await api.getJob(id);
+    return isTerminal(job.status) ? job : null;
+  } catch {
+    return null;
+  }
 }

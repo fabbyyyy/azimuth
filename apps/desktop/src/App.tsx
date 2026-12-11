@@ -247,7 +247,7 @@ export default function App() {
           onOpenProjects={() => setProjectsOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
           onToggleTheme={theme.toggle}
-          onToggleJobs={() => setJobsOpen(true)}
+          onToggleJobs={() => setJobsOpen((o) => !o)}
         />
         <div className="flex min-h-0 flex-1">
           <Sidebar

@@ -1,17 +1,17 @@
 import { CircleCheck, CircleX, FileCode2, Play, RefreshCw, Square, TerminalSquare, Timer, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CodeEditor } from "@/components/CodeEditor";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { Button } from "@/components/ui/Button";
 import { Badge, Banner, Field, Input, PathInput, Segmented, Select, Spinner, Toggle } from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
-import { useJobWatcher } from "@/hooks/useJobWatcher";
+import { fetchIfTerminal, useJobWatcher } from "@/hooks/useJobWatcher";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
 import { api, FILTERS, pickFile } from "@/lib/tauri";
-import type { ScriptLanguage, ScriptRunRequest, ScriptRunResult, ScriptRuntime } from "@/lib/types";
-import { cn, formatDuration, modKey } from "@/lib/utils";
+import type { JobInfo, ScriptLanguage, ScriptRunRequest, ScriptRunResult, ScriptRuntime } from "@/lib/types";
+import { cn, formatDuration, modKey, toInt } from "@/lib/utils";
 
 const PY_CONNECT = `import os
 import duckdb
@@ -123,22 +123,48 @@ export function ScriptStudioView() {
   const language: ScriptLanguage = runtime?.language ?? "python";
   const code = codeByLang[language] ?? "";
 
+  // The active job id lives in a ref too, so the event filter and the
+  // post-start terminal check see it synchronously. `settledRef` makes sure a
+  // job is handled once even when both its terminal event and the immediate
+  // `getJob` check observe completion.
+  const jobIdRef = useRef<string | null>(null);
+  const settledRef = useRef<Set<string>>(new Set());
+
+  const settleJob = useCallback(
+    (job: JobInfo) => {
+      if (settledRef.current.has(job.id)) return;
+      settledRef.current.add(job.id);
+      const r = job.result as ScriptRunResult | null;
+      if (r) {
+        setResult(r);
+        setStream(r.stdout || !r.stderr ? "stdout" : "stderr");
+      } else if (job.status !== "completed") {
+        action.setError(job.error ?? `Script ${job.status}`);
+      }
+      if (jobIdRef.current === job.id) {
+        jobIdRef.current = null;
+        setJobId(null);
+      }
+    },
+    [action.setError],
+  );
+
   useJobWatcher(
-    (e) => e.job_id === jobId,
+    (e) => e.job_id === jobIdRef.current,
     (e) => {
+      if (settledRef.current.has(e.job_id)) return;
       void api
         .getJob(e.job_id)
-        .then((job) => {
-          const r = job.result as ScriptRunResult | null;
-          if (r) {
-            setResult(r);
-            setStream(r.stdout || !r.stderr ? "stdout" : "stderr");
-          } else if (job.status !== "completed") {
-            action.setError(job.error ?? `Script ${job.status}`);
+        .then(settleJob)
+        .catch((err: Error) => {
+          if (settledRef.current.has(e.job_id)) return;
+          settledRef.current.add(e.job_id);
+          action.setError(err.message);
+          if (jobIdRef.current === e.job_id) {
+            jobIdRef.current = null;
+            setJobId(null);
           }
-        })
-        .catch((err: Error) => action.setError(err.message))
-        .finally(() => setJobId(null));
+        });
     },
   );
 
@@ -150,14 +176,19 @@ export function ScriptStudioView() {
       args: args.trim() ? args.trim().split(/\s+/) : [],
       interpreter: runtime?.path ?? null,
       write_access: writeAccess,
-      timeout_secs: timeout > 0 ? timeout : null,
+      timeout_secs: toInt(timeout) > 0 ? toInt(timeout) : null,
     };
     setResult(null);
     if (asJob) {
       const id = await action.run("run", () => api.startScriptJob(request));
       if (id) {
+        jobIdRef.current = id;
         setJobId(id);
         app.notify("Script started as a background job", "info");
+        // Fast scripts may already be done before the terminal event could be
+        // matched against this id — settle them right away.
+        const done = await fetchIfTerminal(id);
+        if (done) settleJob(done);
       }
     } else {
       const r = await action.run("run", () => api.runLocalScript(request));
@@ -227,7 +258,7 @@ export function ScriptStudioView() {
             </Select>
           </Field>
           <Field label="Timeout (s)" className="w-[96px]">
-            <Input type="number" min={0} value={timeout} onChange={(e) => setTimeoutSecs(Math.max(0, Number(e.target.value) || 0))} />
+            <Input type="number" min={0} value={timeout} step={1} onChange={(e) => setTimeoutSecs(toInt(e.target.value))} />
           </Field>
           <div className="flex flex-col gap-1.5 pb-0.5">
             <Toggle checked={writeAccess} onChange={setWriteAccess} label="Write access" hint="Pauses the app's DB lock while running" />

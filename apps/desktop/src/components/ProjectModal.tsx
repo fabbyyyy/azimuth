@@ -1,6 +1,8 @@
 import { Database, FolderOpen, FolderPlus, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ProjectController } from "@/hooks/useProject";
+import { errMsg } from "@/hooks/useAction";
+import { useApp } from "@/lib/appContext";
 import { inTauri, revealPath } from "@/lib/tauri";
 import { cn, formatBytes, formatRelative, shortPath } from "@/lib/utils";
 import { Button } from "./ui/Button";
@@ -15,6 +17,13 @@ interface Props {
 export function ProjectModal({ open, onClose, project }: Props) {
   const [name, setName] = useState("");
   const { active, recent, busy, error } = project;
+  const app = useApp();
+
+  const reveal = (path: string) => {
+    revealPath(path).catch((e: unknown) =>
+      app.notify(`Could not reveal ${path}: ${errMsg(e)}`, "error"),
+    );
+  };
 
   useEffect(() => {
     if (open) {
@@ -60,7 +69,7 @@ export function ProjectModal({ open, onClose, project }: Props) {
             </div>
             <button
               type="button"
-              onClick={() => void revealPath(active.path)}
+              onClick={() => reveal(active.path)}
               className="selectable block max-w-full truncate text-left font-mono text-[11.5px] text-muted hover:text-fg"
               title="Reveal in file manager"
             >

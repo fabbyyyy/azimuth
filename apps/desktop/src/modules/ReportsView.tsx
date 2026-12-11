@@ -21,9 +21,10 @@ import { DataGrid } from "@/components/DataGrid";
 import { EChart } from "@/components/EChart";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { Button } from "@/components/ui/Button";
-import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, Segmented, Select, Spinner, Textarea, Toggle } from "@/components/ui/controls";
+import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, ListInput, Segmented, Select, Spinner, Textarea, Toggle } from "@/components/ui/controls";
 import { Modal } from "@/components/ui/Modal";
 import { useAction } from "@/hooks/useAction";
+import { useDismiss } from "@/hooks/useDismiss";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -44,7 +45,7 @@ import type {
   WidgetKind,
   WidgetResult,
 } from "@/lib/types";
-import { cn, formatBytes, formatDateTime, formatNumber, withExtension } from "@/lib/utils";
+import { cn, formatBytes, formatDateTime, formatNumber, toInt, withExtension } from "@/lib/utils";
 
 const TYPE_META: Record<ReportType, { label: string; icon: typeof Table2 }> = {
   table: { label: "Table", icon: Table2 },
@@ -68,6 +69,8 @@ function Reports() {
   const action = useAction();
   const [categories, setCategories] = useState<ReportCategory[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
+  // Total across every report, including uncategorized ones (`category_id: null`).
+  const [totalReports, setTotalReports] = useState<number | null>(null);
   const [categoryId, setCategoryId] = usePersistentState<string | null>("azimuth.reports.category", null);
   const [selectedId, setSelectedId] = usePersistentState<string | null>("azimuth.reports.selected", null);
   const [newCat, setNewCat] = useState<string | null>(null);
@@ -75,12 +78,22 @@ function Reports() {
   const [editor, setEditor] = useState<{ report: Report | null } | null>(null);
 
   const load = useCallback(async () => {
-    const r = await action.run("load", () => Promise.all([api.listReportCategories(), api.listReports(categoryId)]));
+    const r = await action.run("load", () =>
+      Promise.all([api.listReportCategories(), api.listReports(categoryId), categoryId ? api.listReports(null) : Promise.resolve(null)]),
+    );
     if (r) {
-      setCategories(r[0]);
-      setReports(r[1]);
+      const [cats, list, all] = r;
+      setCategories(cats);
+      // The persisted category may belong to another project (or was deleted):
+      // fall back to "All reports", which reloads through the effect below.
+      if (categoryId && !cats.some((c) => c.id === categoryId)) {
+        setCategoryId(null);
+        return;
+      }
+      setReports(list);
+      setTotalReports((all ?? list).length);
     }
-  }, [action.run, categoryId]);
+  }, [action.run, categoryId, setCategoryId]);
   useEffect(() => void load(), [load]);
 
   const selected = reports.find((r) => r.id === selectedId) ?? null;
@@ -116,7 +129,7 @@ function Reports() {
     }
   };
 
-  const total = categories.reduce((a, c) => a + c.report_count, 0);
+  const total = totalReports ?? categories.reduce((a, c) => a + c.report_count, 0);
 
   return (
     <div className="flex h-full min-h-0">
@@ -277,7 +290,12 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
   const exportAction = useAction();
   const [run, setRun] = useState<ReportRunResult | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportMenuRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
   const [showData, setShowData] = useState(false);
+  // Dashboards combine several result sets, which cannot go into one Parquet file.
+  const exportFormats: SqlExportFormat[] = (["xlsx", "csv", "parquet", "json"] as SqlExportFormat[]).filter(
+    (f) => !(f === "parquet" && report.report_type === "composite"),
+  );
 
   const execute = useCallback(async () => {
     const r = await action.run("run", () => api.runReport(report.id));
@@ -321,13 +339,13 @@ function ReportPane({ report, category, onEdit, onDelete }: { report: Report; ca
           <Button size="sm" onClick={() => void execute()} disabled={action.isBusy()}>
             {action.isBusy() ? <Spinner /> : <Play className="size-3.5" />} Run
           </Button>
-          <div className="relative">
+          <div className="relative" ref={exportMenuRef}>
             <Button size="sm" onClick={() => setExportOpen((o) => !o)} disabled={exportAction.isBusy()}>
               {exportAction.isBusy() ? <Spinner /> : <FileDown className="size-3.5" />} Export <ChevronDown className="size-3" />
             </Button>
             {exportOpen && (
               <div className="animate-pop-in absolute top-8 right-0 z-30 w-40 rounded-lg border border-line bg-elevated p-1 shadow-pop">
-                {(["xlsx", "csv", "parquet", "json"] as SqlExportFormat[]).map((f) => (
+                {exportFormats.map((f) => (
                   <button key={f} type="button" onClick={() => void doExport(f)} className="flex w-full rounded px-2.5 py-1.5 text-left text-[12.5px] hover:bg-hover">
                     {f === "xlsx" ? "Excel (.xlsx)" : f.toUpperCase()}
                   </button>
@@ -533,7 +551,7 @@ function ReportEditor({
   const save = async () => {
     const config: Json =
       type === "table"
-        ? (tableCfg as unknown as Json)
+        ? ({ ...tableCfg, page_size: toInt(tableCfg.page_size, 100, 10) } as unknown as Json)
         : type === "chart"
           ? (chart as unknown as Json)
           : ({ widgets: widgets.map((w, i) => ({ ...w, grid: { ...w.grid, x: 0, y: i } })) } as unknown as Json);
@@ -610,10 +628,10 @@ function ReportEditor({
         {type === "table" && (
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-[160px_1fr]">
             <Field label="Page size">
-              <Input type="number" min={10} value={tableCfg.page_size} onChange={(e) => setTableCfg((c) => ({ ...c, page_size: Math.max(10, Number(e.target.value) || 100) }))} />
+              <Input type="number" min={10} value={tableCfg.page_size} step={1} onChange={(e) => setTableCfg((c) => ({ ...c, page_size: toInt(e.target.value || 100, 100, 10) }))} />
             </Field>
             <Field label="Visible columns" hint="Comma-separated, in order. Empty shows every column.">
-              <Input mono value={tableCfg.columns.join(", ")} onChange={(e) => setTableCfg((c) => ({ ...c, columns: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) }))} placeholder="all columns" />
+              <ListInput value={tableCfg.columns} onChange={(columns) => setTableCfg((c) => ({ ...c, columns }))} placeholder="all columns" aria-label="Visible columns" />
             </Field>
           </div>
         )}
@@ -706,7 +724,7 @@ function ChartFields({ chart, onChange, columns }: { chart: ChartConfig; onChang
               ))}
             </select>
           ) : (
-            <Input mono value={chart.y_columns.join(", ")} onChange={(e) => set({ y_columns: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} placeholder="value" />
+            <ListInput value={chart.y_columns} onChange={(y_columns) => set({ y_columns })} placeholder="value" aria-label="Y columns" />
           )}
         </Field>
         <Field label="Series column" hint="Splits the first Y column into one series per value">

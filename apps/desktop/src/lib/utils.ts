@@ -114,3 +114,13 @@ export function formatDateTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   return d.toLocaleString([], { year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
+
+/**
+ * Coerce a numeric input value to a non-negative integer (Rust integer serde
+ * rejects floats like `10.5`). Non-finite / empty values fall back to `fallback`.
+ */
+export function toInt(value: unknown, fallback = 0, min = 0): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.floor(n));
+}

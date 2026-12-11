@@ -19,7 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { Button } from "@/components/ui/Button";
 import {
@@ -29,6 +29,7 @@ import {
   EmptyState,
   Field,
   Input,
+  ListInput,
   Panel,
   PathInput,
   Segmented,
@@ -38,7 +39,7 @@ import {
   Toggle,
 } from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
-import { useJobWatcher } from "@/hooks/useJobWatcher";
+import { fetchIfTerminal, useJobWatcher } from "@/hooks/useJobWatcher";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -55,6 +56,7 @@ import {
   type FormatDetection,
   type ImportSummary,
   type InspectReport,
+  type JobInfo,
   type LineEnding,
   type OutputConfig,
   type OutputFormat,
@@ -71,8 +73,8 @@ import {
   formatNumber,
   sanitizeIdentifier,
   shortPath,
-  splitList,
   tableNameFromPath,
+  toInt,
 } from "@/lib/utils";
 
 type Tab = "dumps" | "import" | "datasets";
@@ -105,6 +107,32 @@ const DELIMS: { value: string; label: string }[] = [
   { value: "|", label: "|" },
   { value: " ", label: "Space" },
 ];
+
+/** Exactly one Unicode code point (Rust `char`). */
+const isSingleChar = (s: string | null | undefined): s is string => typeof s === "string" && [...s].length === 1;
+
+/**
+ * Normalize an output config before it crosses the IPC boundary: Rust's
+ * `delimiter` / `quote_char` are `char`, so an empty (or multi-char) string
+ * would fail deserialization. Falls back to `,` / `"` whenever the value is
+ * not usable (including non-delimited formats, where they are ignored).
+ */
+function normalizeOutputConfig(cfg: OutputConfig): OutputConfig {
+  const delimited = outputIsDelimited(cfg.format);
+  const delimiter = cfg.format === "tsv" ? "\t" : delimited && isSingleChar(cfg.delimiter) ? cfg.delimiter : ",";
+  const quote_char = delimited && isSingleChar(cfg.quote_char) ? cfg.quote_char : '"';
+  const max = cfg.max_rows_per_mo;
+  return {
+    ...cfg,
+    delimiter,
+    quote_char,
+    max_rows_per_mo: max == null || !Number.isFinite(max) ? null : toInt(max, 1, 1),
+    snapshot_tag: cfg.snapshot_tag?.trim() || null,
+  };
+}
+
+/** Last code point of an input value (UTF-16 `.slice(-1)` would split surrogate pairs). */
+const lastCodePoint = (v: string) => [...v].at(-1) ?? "";
 
 // ============================================================================
 
@@ -148,6 +176,10 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const [vendor, setVendor] = usePersistentState<VendorFormat>("azimuth.parse.vendor", "auto");
   const [config, setConfig] = usePersistentState<OutputConfig>("azimuth.parse.config", DEFAULT_OUTPUT_CONFIG);
   const [outputDir, setOutputDir] = usePersistentState<string>("azimuth.parse.outputDir", "");
+  // Whether the user explicitly picked a vendor / output config in this view.
+  // Until they do, the saved preferences (Settings) provide the defaults.
+  const [vendorExplicit, setVendorExplicit] = usePersistentState("azimuth.parse.vendorExplicit", false);
+  const [configExplicit, setConfigExplicit] = usePersistentState("azimuth.parse.configExplicit", false);
   const [pathDraft, setPathDraft] = useState("");
   const [detection, setDetection] = useState<FormatDetection | null>(null);
   const [inspect, setInspect] = useState<InspectReport | null>(null);
@@ -163,6 +195,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const cfg: OutputConfig = useMemo(() => ({ ...DEFAULT_OUTPUT_CONFIG, ...config }), [config]);
   const patch = (p: Partial<OutputConfig>) => {
     setActivePreset(null);
+    setConfigExplicit(true);
     setConfig((c) => ({ ...DEFAULT_OUTPUT_CONFIG, ...c, ...p }));
   };
 
@@ -178,13 +211,34 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   }, []);
   useEffect(() => void loadPresets(), [loadPresets]);
 
-  // Seed the output directory from user preferences the first time.
+  // Seed defaults from user preferences: output directory (when empty), vendor
+  // and output preset (unless the user explicitly chose something else here).
   useEffect(() => {
-    if (!inTauri() || outputDir) return;
-    void api
-      .getPreferences()
-      .then((p) => p.default_output_dir && setOutputDir((cur) => cur || p.default_output_dir!))
-      .catch(() => {});
+    if (!inTauri()) return;
+    let stale = false;
+    void (async () => {
+      try {
+        const prefs = await api.getPreferences();
+        if (stale) return;
+        if (prefs.default_output_dir) setOutputDir((cur) => cur || prefs.default_output_dir!);
+        if (!vendorExplicit && prefs.default_vendor) setVendor(prefs.default_vendor);
+        const presetId = prefs.default_preset_id;
+        if (!configExplicit && presetId) {
+          const [b, s] = await Promise.all([api.getBuiltinPresets(), api.listOutputPresets()]);
+          if (stale) return;
+          const preset = b.find((x) => x.id === presetId)?.config ?? s.find((x) => x.id === presetId)?.config;
+          if (preset) {
+            setConfig((c) => ({ ...DEFAULT_OUTPUT_CONFIG, ...preset, snapshot_tag: c.snapshot_tag ?? preset.snapshot_tag }));
+            setActivePreset(presetId);
+          }
+        }
+      } catch {
+        /* preferences are optional */
+      }
+    })();
+    return () => {
+      stale = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -241,31 +295,57 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
     };
   }, [inputs]);
 
+  // Ref mirrors of the running job id so the event filter and the post-start
+  // terminal check see it synchronously; `settledRef` prevents handling the
+  // same job twice when both the terminal event and `getJob` observe it.
+  const lastJobIdRef = useRef<string | null>(null);
+  const settledRef = useRef<Set<string>>(new Set());
+  const onDatasetsChangedRef = useRef(onDatasetsChanged);
+  onDatasetsChangedRef.current = onDatasetsChanged;
+
+  const settleJob = useCallback(
+    (job: JobInfo) => {
+      if (settledRef.current.has(job.id)) return;
+      settledRef.current.add(job.id);
+      const summary = (job.result ?? null) as ParseSummary | null;
+      setLastJob({ id: job.id, status: job.status, summary: summary ?? undefined, error: job.error });
+      if (job.status === "completed") {
+        app.notify(summary ? `Parsed ${formatNumber(summary.total_rows)} rows in ${summary.mos.length} MOs` : "Parse completed");
+        onDatasetsChangedRef.current();
+      } else if (job.status === "failed") app.notify(`Parse failed: ${job.error ?? "unknown error"}`, "error");
+    },
+    [app.notify],
+  );
+
   useJobWatcher(
-    (e) => e.job_id === lastJob?.id,
+    (e) => e.job_id === lastJobIdRef.current,
     (e) => {
+      if (settledRef.current.has(e.job_id)) return;
       void api
         .getJob(e.job_id)
-        .then((job) => {
-          const summary = (job.result ?? null) as ParseSummary | null;
-          setLastJob({ id: job.id, status: job.status, summary: summary ?? undefined, error: job.error });
-          if (job.status === "completed") {
-            app.notify(summary ? `Parsed ${formatNumber(summary.total_rows)} rows in ${summary.mos.length} MOs` : "Parse completed");
-            onDatasetsChanged();
-          } else if (job.status === "failed") app.notify(`Parse failed: ${job.error ?? "unknown error"}`, "error");
-        })
-        .catch(() => setLastJob((j) => (j ? { ...j, status: e.status, error: e.error } : j)));
+        .then(settleJob)
+        .catch(() => {
+          if (settledRef.current.has(e.job_id)) return;
+          settledRef.current.add(e.job_id);
+          setLastJob((j) => (j && j.id === e.job_id ? { ...j, status: e.status, error: e.error } : j));
+          if (e.status === "completed") onDatasetsChangedRef.current();
+        });
     },
   );
 
   const applyPreset = (id: string, c: OutputConfig) => {
+    setConfigExplicit(true);
     setConfig({ ...DEFAULT_OUTPUT_CONFIG, ...c, snapshot_tag: cfg.snapshot_tag ?? c.snapshot_tag });
     setActivePreset(id);
   };
 
   const savePreset = async () => {
     if (!presetName.trim()) return;
-    const ok = await action.run("preset", () => api.saveOutputPreset(presetName.trim(), cfg, null));
+    if (presetCharProblem) {
+      action.setError(presetCharProblem);
+      return;
+    }
+    const ok = await action.run("preset", () => api.saveOutputPreset(presetName.trim(), normalizeOutputConfig(cfg), null));
     if (ok) {
       app.notify(`Preset "${ok.name}" saved`);
       setPresetName("");
@@ -292,6 +372,13 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const writesDb = outputWritesDuckDb(cfg.format);
   const delimited = outputIsDelimited(cfg.format);
   const effectiveDelim = cfg.format === "tsv" ? "\t" : cfg.delimiter;
+  // Presets store the raw delimiter / quote char, so both must be a single
+  // character before saving (only relevant for delimited formats; others are
+  // normalized to the defaults).
+  const presetCharProblem =
+    delimited && (!isSingleChar(effectiveDelim) || !isSingleChar(cfg.quote_char))
+      ? "Delimiter and quote character must each be exactly one character before saving a preset."
+      : null;
 
   const problems: string[] = [];
   if (inputs.length === 0) problems.push("Add at least one file or folder to parse.");
@@ -299,6 +386,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   if (writesDb && !app.project) problems.push("DuckDB output needs an open project.");
   if (delimited && effectiveDelim === cfg.quote_char) problems.push("Delimiter and quote character must differ.");
   if (delimited && [...effectiveDelim].length !== 1) problems.push("Delimiter must be exactly one character.");
+  if (delimited && [...cfg.quote_char].length !== 1) problems.push("Quote character must be exactly one character.");
 
   const runParse = async () => {
     const id = await action.run("parse", () =>
@@ -306,13 +394,18 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
         inputs,
         output_dir: writesFiles ? outputDir.trim() : null,
         vendor,
-        output: { ...cfg, delimiter: effectiveDelim, snapshot_tag: cfg.snapshot_tag?.trim() || null },
+        output: normalizeOutputConfig(cfg),
       }),
     );
     if (id) {
+      lastJobIdRef.current = id;
       setLastJob({ id, status: "running" });
       app.openJobs();
       app.notify("Parse job started — follow progress in the Jobs drawer", "info");
+      // Small inputs can finish before the terminal event could be matched to
+      // this id — settle them immediately.
+      const done = await fetchIfTerminal(id);
+      if (done) settleJob(done);
     }
   };
 
@@ -398,7 +491,13 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
             className="flex gap-2 px-3 pb-3"
             onSubmit={(e) => {
               e.preventDefault();
-              addPaths(splitList(pathDraft.replace(/\r/g, "")));
+              // Split on newlines only: file paths may legitimately contain commas.
+              addPaths(
+                pathDraft
+                  .split(/\r?\n/)
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              );
               setPathDraft("");
             }}
           >
@@ -411,7 +510,13 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
           </form>
           <div className="flex flex-wrap items-end gap-3 border-t border-line px-3 py-3">
             <Field label="Vendor format" className="w-[220px]">
-              <Select value={vendor} onChange={(e) => setVendor(e.target.value as VendorFormat)}>
+              <Select
+                value={vendor}
+                onChange={(e) => {
+                  setVendorExplicit(true);
+                  setVendor(e.target.value as VendorFormat);
+                }}
+              >
                 {VENDOR_OPTIONS.map((v) => (
                   <option key={v.value} value={v.value}>
                     {v.label}
@@ -460,7 +565,13 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                 }}
               >
                 <Input autoFocus value={presetName} onChange={(e) => setPresetName(e.target.value)} placeholder="Preset name" className="h-7 w-40" />
-                <Button size="sm" type="submit" variant="primary" disabled={!presetName.trim() || action.isBusy("preset")}>
+                <Button
+                  size="sm"
+                  type="submit"
+                  variant="primary"
+                  disabled={!presetName.trim() || !!presetCharProblem || action.isBusy("preset")}
+                  title={presetCharProblem ?? undefined}
+                >
                   Save
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setSavingPreset(false)}>
@@ -474,6 +585,11 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
             )
           }
         >
+          {savingPreset && presetCharProblem && (
+            <Banner tone="warn" className="mx-4 mt-3">
+              {presetCharProblem}
+            </Banner>
+          )}
           {/* Presets */}
           <div className="flex flex-wrap gap-1.5 border-b border-line px-4 py-3">
             {builtins.map((p) => (
@@ -538,7 +654,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                     options={[...DELIMS, { value: "__custom", label: "Custom" }]}
                   />
                   {isCustomDelim && (
-                    <Input value={cfg.delimiter} maxLength={1} onChange={(e) => patch({ delimiter: e.target.value.slice(-1) })} className="w-12 text-center font-mono" aria-label="Custom delimiter" />
+                    <Input value={cfg.delimiter} onChange={(e) => patch({ delimiter: lastCodePoint(e.target.value) })} className="w-12 text-center font-mono" aria-label="Custom delimiter" />
                   )}
                 </div>
               </Field>
@@ -611,7 +727,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                 {delimited && (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     <Field label="Quote char">
-                      <Input value={cfg.quote_char} maxLength={1} onChange={(e) => patch({ quote_char: e.target.value.slice(-1) || '"' })} className="font-mono" />
+                      <Input value={cfg.quote_char} onChange={(e) => patch({ quote_char: lastCodePoint(e.target.value) || '"' })} className="font-mono" />
                     </Field>
                     <Field label="Quoting" className="col-span-1 sm:col-span-2">
                       <Segmented<QuotingMode>
@@ -664,8 +780,12 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                     <Input
                       type="number"
                       min={1}
+                      step={1}
                       value={cfg.max_rows_per_mo ?? ""}
-                      onChange={(e) => patch({ max_rows_per_mo: e.target.value ? Math.max(1, Number(e.target.value)) : null })}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        patch({ max_rows_per_mo: e.target.value && Number.isFinite(n) ? toInt(n, 1, 1) : null });
+                      }}
                       placeholder="no limit"
                     />
                   </Field>
@@ -735,22 +855,6 @@ function PresetChip({
         <span className="w-2" />
       )}
     </span>
-  );
-}
-
-/** Comma-separated list editor that only commits on blur (keeps typing smooth). */
-function ListInput({ value, onChange, placeholder }: { value: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
-  const [draft, setDraft] = useState(value.join(", "));
-  useEffect(() => setDraft(value.join(", ")), [value]);
-  return (
-    <Input
-      mono
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onChange(splitList(draft))}
-      onKeyDown={(e) => e.key === "Enter" && onChange(splitList(draft))}
-      placeholder={placeholder}
-    />
   );
 }
 

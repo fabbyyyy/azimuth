@@ -133,7 +133,10 @@ interface Commands {
   list_datasets: { args: void; ret: DatasetInfo[] };
   delete_dataset: { args: { tableName: string; dropTable: boolean }; ret: boolean };
   list_snapshots: { args: void; ret: SnapshotInfo[] };
-  inspect_file_headers: { args: { path: string; delimiter?: Opt<string> }; ret: FileHeaderPreview };
+  inspect_file_headers: {
+    args: { path: string; delimiter?: Opt<string>; sheet?: Opt<string> };
+    ret: FileHeaderPreview;
+  };
   // ---- explorer ----------------------------------------------------------
   list_tables: { args: void; ret: TableSummary[] };
   get_table_schema: { args: { tableName: string }; ret: ColumnInfo[] };
@@ -233,6 +236,7 @@ interface Commands {
     args: { sectors: GisSector[]; options?: Opt<Partial<KmlOptions>>; outputPath: string };
     ret: KmlExportSummary;
   };
+  reveal_path: { args: { path: string }; ret: null };
   combine_csvs_to_excel: { args: { request: Partial<CsvToExcelRequest> & { inputs: string[]; output_path: string } }; ret: CsvToExcelSummary };
 }
 
@@ -307,8 +311,8 @@ export const api = {
   listDatasets: () => call("list_datasets"),
   deleteDataset: (tableName: string, dropTable: boolean) => call("delete_dataset", { tableName, dropTable }),
   listSnapshots: () => call("list_snapshots"),
-  inspectFileHeaders: (path: string, delimiter?: string | null) =>
-    call("inspect_file_headers", { path, delimiter: delimiter ?? null }),
+  inspectFileHeaders: (path: string, delimiter?: string | null, sheet?: string | null) =>
+    call("inspect_file_headers", { path, delimiter: delimiter ?? null, sheet: sheet ?? null }),
   // explorer
   listTables: () => call("list_tables"),
   getTableSchema: (tableName: string) => call("get_table_schema", { tableName }),
@@ -410,7 +414,7 @@ export interface FileFilter {
 export const FILTERS = {
   project: [{ name: "Azimuth project (DuckDB)", extensions: ["duckdb"] }],
   dumps: [
-    { name: "Network dumps & archives", extensions: ["xml", "gz", "zip", "7z", "txt", "mml", "csv", "xls", "xlsx", "bulkcm", "tar", "tgz"] },
+    { name: "Network dumps & archives", extensions: ["xml", "gz", "zip", "7z", "txt", "mml", "csv", "xls", "xlsx", "bulkcm"] },
     { name: "All files", extensions: ["*"] },
   ],
   csv: [{ name: "CSV / text", extensions: ["csv", "tsv", "txt"] }],
@@ -469,9 +473,11 @@ export async function pickExistingProject(): Promise<string | null> {
   return pickFile({ title: "Open Azimuth project", filters: FILTERS.project });
 }
 
+/**
+ * Reveal a file or folder in the OS file manager (Finder / Explorer / Linux file
+ * manager) via the dedicated `reveal_path` backend command. Rejects with an
+ * `Error` when the path cannot be revealed — callers should surface it.
+ */
 export async function revealPath(path: string): Promise<void> {
-  if (!inTauri()) return;
-  const { open } = await import("@tauri-apps/plugin-shell");
-  const sep = path.includes("\\") ? "\\" : "/";
-  await open(path.slice(0, Math.max(path.lastIndexOf(sep), 1)));
+  await call("reveal_path", { path });
 }

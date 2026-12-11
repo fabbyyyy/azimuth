@@ -23,8 +23,9 @@ import { CodeEditor, type CodeEditorHandle } from "@/components/CodeEditor";
 import { DataGrid } from "@/components/DataGrid";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { Button } from "@/components/ui/Button";
-import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, Segmented, Select, Spinner, Toggle } from "@/components/ui/controls";
+import { Badge, Banner, ConfirmButton, EmptyState, Field, Input, ListInput, Segmented, Select, Spinner, Toggle } from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
+import { useDismiss } from "@/hooks/useDismiss";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -39,7 +40,7 @@ import type {
   VisualFilterOp,
   VisualQuerySpec,
 } from "@/lib/types";
-import { cn, formatBytes, formatNumber, formatRelative, modKey, quoteIdent, withExtension } from "@/lib/utils";
+import { cn, formatBytes, formatNumber, formatRelative, modKey, quoteIdent, toInt, withExtension } from "@/lib/utils";
 
 interface QueryTab {
   id: string;
@@ -148,6 +149,7 @@ function SqlEditor({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editorHeight, setEditorHeight] = usePersistentState("azimuth.sql.editorHeight", 260);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportMenuRef = useDismiss<HTMLDivElement>(exportOpen, () => setExportOpen(false));
 
   const active = tabs.find((t) => t.id === activeId) ?? tabs[0];
   const result = active ? results[active.id] : undefined;
@@ -162,7 +164,7 @@ function SqlEditor({
     if (!sql.trim()) return;
     const id = active.id;
     setErrors((e) => ({ ...e, [id]: "" }));
-    const r = await action.run("run", () => api.executeSql(sql, maxRows));
+    const r = await action.run("run", () => api.executeSql(sql, toInt(maxRows, 10000, 1)));
     if (r) {
       setResults((m) => ({ ...m, [id]: r }));
       if (/^\s*(create|drop|alter)/i.test(sql)) onRefreshSchema();
@@ -331,7 +333,7 @@ function SqlEditor({
                       <TriangleAlert className="size-3" /> truncated at {formatNumber(maxRows)}
                     </Badge>
                   )}
-                  <div className="relative ml-auto">
+                  <div className="relative ml-auto" ref={exportMenuRef}>
                     <Button size="sm" onClick={() => setExportOpen((o) => !o)} disabled={exportAction.isBusy()}>
                       {exportAction.isBusy() ? <Spinner /> : <FileDown className="size-3.5" />} Export <ChevronDown className="size-3" />
                     </Button>
@@ -567,6 +569,20 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
 
   const set = (p: Partial<VisualQuerySpec>) => setSpec((s) => ({ ...s, ...p }));
 
+  // The persisted spec may reference a table from another project (or one
+  // that was dropped) — reset it once this project's schema is known.
+  useEffect(() => {
+    if (!schema) return;
+    if (spec.base_table && !tables.some((t) => t.name === spec.base_table)) setSpec(emptySpec());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schema, tables]);
+
+  // Integer-only limit (Rust `usize`); older persisted specs may hold floats.
+  const safeSpec = useMemo<VisualQuerySpec>(
+    () => ({ ...spec, limit: spec.limit == null || !Number.isFinite(spec.limit) ? null : toInt(spec.limit, 1, 1) }),
+    [spec],
+  );
+
   // Live SQL preview.
   useEffect(() => {
     if (!spec.base_table) {
@@ -577,7 +593,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
     let stale = false;
     const t = window.setTimeout(() => {
       api
-        .buildVisualQuery(spec)
+        .buildVisualQuery(safeSpec)
         .then((s) => {
           if (!stale) {
             setSql(s);
@@ -590,10 +606,10 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
       stale = true;
       window.clearTimeout(t);
     };
-  }, [spec]);
+  }, [safeSpec]);
 
   const run = async () => {
-    const r = await action.run("run", () => api.runVisualQuery(spec, 10000));
+    const r = await action.run("run", () => api.runVisualQuery(safeSpec, 10000));
     if (r) {
       setResult(r.result);
       setSql(r.sql);
@@ -744,7 +760,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
                     </Select>
                     {!noValue &&
                       (f.op === "IN" ? (
-                        <Input value={f.values.join(", ")} onChange={(e) => upd({ values: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} placeholder="a, b, c" className="h-7 min-w-0 flex-1" />
+                        <ListInput value={f.values} onChange={(values) => upd({ values })} placeholder="a, b, c" mono={false} className="h-7 min-w-0 flex-1" aria-label="IN values" />
                       ) : (
                         <Input value={f.value ?? ""} onChange={(e) => upd({ value: e.target.value })} placeholder={f.op === "LIKE" ? "%text%" : "value"} className="h-7 min-w-0 flex-1" />
                       ))}
@@ -795,7 +811,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
             </BuilderSection>
 
             <Field label="Limit">
-              <Input type="number" min={1} value={spec.limit ?? ""} onChange={(e) => set({ limit: e.target.value ? Math.max(1, Number(e.target.value)) : null })} placeholder="no limit" className="w-32" />
+              <Input type="number" min={1} value={spec.limit ?? ""} step={1} onChange={(e) => set({ limit: e.target.value && Number.isFinite(Number(e.target.value)) ? toInt(e.target.value, 1, 1) : null })} placeholder="no limit" className="w-32" />
             </Field>
           </>
         )}

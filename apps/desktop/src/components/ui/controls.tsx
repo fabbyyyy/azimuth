@@ -17,7 +17,7 @@ import {
   useEffect,
   useState,
 } from "react";
-import { cn } from "@/lib/utils";
+import { cn, splitList } from "@/lib/utils";
 import { Button } from "./Button";
 
 // ---- Text inputs -------------------------------------------------------------
@@ -61,6 +61,62 @@ export function Field({
       {children}
       {hint && <span className="text-[11px] text-faint">{hint}</span>}
     </label>
+  );
+}
+
+/**
+ * Comma-separated list editor. Keeps a local text draft and only commits the
+ * parsed items on blur / Enter, so typing a `,` (or trailing spaces) is never
+ * eaten by a parent re-render that re-joins the array.
+ */
+export function ListInput({
+  value,
+  onChange,
+  placeholder,
+  className,
+  mono = true,
+  disabled,
+  "aria-label": ariaLabel,
+  title,
+}: {
+  value: string[];
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+  className?: string;
+  mono?: boolean;
+  disabled?: boolean;
+  "aria-label"?: string;
+  title?: string;
+}) {
+  const joined = value.join(", ");
+  const [draft, setDraft] = useState(joined);
+  // Re-sync only when the committed value actually changes (not on every
+  // render with a fresh-but-equal array).
+  useEffect(() => setDraft(joined), [joined]);
+  const commit = () => {
+    const next = splitList(draft);
+    setDraft(next.join(", "));
+    if (next.join(", ") !== joined) onChange(next);
+  };
+  return (
+    <Input
+      mono={mono}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit();
+        }
+      }}
+      placeholder={placeholder}
+      className={className}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      title={title}
+      spellCheck={false}
+    />
   );
 }
 

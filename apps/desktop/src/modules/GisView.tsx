@@ -195,7 +195,14 @@ function Gis() {
     mapRef.current = map;
     overlayRef.current = overlay;
     return () => {
-      overlay.finalize();
+      // Detach the deck.gl overlay through MapLibre (which calls its onRemove →
+      // finalize) before tearing the map down; finalizing it manually as well
+      // double-disposes deck.gl v9 resources.
+      try {
+        map.removeControl(overlay as unknown as IControl);
+      } catch {
+        /* map already torn down */
+      }
       map.remove();
       mapRef.current = null;
       overlayRef.current = null;
@@ -203,8 +210,14 @@ function Gis() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Basemap / theme switch.
+  // Basemap / theme switch. Skipped on first mount: the map is created with
+  // the current style already, so a second `setStyle` would just reload it.
+  const styleMountedRef = useRef(false);
   useEffect(() => {
+    if (!styleMountedRef.current) {
+      styleMountedRef.current = true;
+      return;
+    }
     setTileError(false);
     mapRef.current?.setStyle(styleFor(basemap, app.isDark));
   }, [basemap, app.isDark]);

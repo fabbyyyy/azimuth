@@ -47,6 +47,21 @@ export function sourceReady(s: SectorSourceState): boolean {
   return s.kind === "sql" ? s.sql.trim().length > 0 : s.path.trim().length > 0;
 }
 
+/** Drop mapped column names that do not exist in `columns` (e.g. after switching sheets). */
+function keepKnownColumns(m: Partial<GisColumnMapping>, columns: string[]): Partial<GisColumnMapping> {
+  const known = new Set(columns);
+  const out: Partial<GisColumnMapping> = {};
+  for (const [k, v] of Object.entries(m) as [keyof GisColumnMapping, unknown][]) {
+    if (typeof v === "string" && !known.has(v)) continue;
+    if (k === "extra" && Array.isArray(v)) {
+      out.extra = (v as string[]).filter((c) => known.has(c));
+      continue;
+    }
+    (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
+}
+
 /** Source picker + header inspection + column mapping. */
 export function SectorSourceForm({
   value,
@@ -68,7 +83,10 @@ export function SectorSourceForm({
     setBusy(true);
     setError(null);
     try {
-      const p = await api.inspectFileHeaders(path.trim(), null);
+      // Only reuse the remembered sheet when re-inspecting the same file.
+      const sameFile = path.trim() === value.path.trim();
+      const sheet = sheetOverride ?? (sameFile && !reset ? value.sheet : null);
+      const p = await api.inspectFileHeaders(path.trim(), null, sheet);
       setPreview(p);
       setColumns(p.columns);
       const guessed = guessMapping(p.columns);
@@ -76,8 +94,8 @@ export function SectorSourceForm({
         ...value,
         path,
         kind: p.file_kind === "excel" ? "xlsx" : "csv",
-        sheet: sheetOverride ?? p.sheet ?? value.sheet,
-        mapping: reset ? guessed : { ...guessed, ...cleanMapping(value.mapping) },
+        sheet: sheetOverride ?? p.sheet ?? sheet,
+        mapping: reset ? guessed : { ...guessed, ...keepKnownColumns(cleanMapping(value.mapping), p.columns) },
       });
       setShowMapping(true);
     } catch (e) {
@@ -91,7 +109,9 @@ export function SectorSourceForm({
     setBusy(true);
     setError(null);
     try {
-      const r = await api.executeSql(`SELECT * FROM (${value.sql.replace(/;\s*$/, "")}) AS q LIMIT 1`, 1);
+      // Newlines around the user SQL keep a trailing `-- comment` from
+      // swallowing the closing parenthesis.
+      const r = await api.executeSql(`SELECT * FROM (\n${value.sql.replace(/;\s*$/, "")}\n) AS _q LIMIT 5`, 5);
       const cols = r.columns.map((c) => c.name);
       setColumns(cols);
       onChange({ ...value, mapping: { ...guessMapping(cols), ...cleanMapping(value.mapping) } });
@@ -132,7 +152,17 @@ export function SectorSourceForm({
         </Field>
       ) : (
         <Field label={value.kind === "xlsx" ? "Excel workbook" : "CSV file"}>
-          <PathInput value={value.path} onChange={(p) => onChange({ ...value, path: p })} onBrowse={() => void browse()} placeholder="/path/to/sites.csv" />
+          <PathInput
+            value={value.path}
+            onChange={(p) => {
+              // A different file invalidates the previous sheet and column
+              // mapping (stale mappings cause "latitude column not found").
+              if (p.trim() !== value.path.trim()) {
+                setColumns([]);
+                setPreview(null);
+                onChange({ ...value, path: p, sheet: null, mapping: {} });
+              } else onChange({ ...value, path: p });
+            }} onBrowse={() => void browse()} placeholder="/path/to/sites.csv" />
         </Field>
       )}
       <div className="flex flex-wrap items-center gap-2">

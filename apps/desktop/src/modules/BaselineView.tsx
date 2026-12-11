@@ -49,7 +49,7 @@ import type {
   SnapshotInfo,
   TableSummary,
 } from "@/lib/types";
-import { cn, formatNumber, splitList, withExtension } from "@/lib/utils";
+import { cn, formatNumber, splitList, toInt, withExtension } from "@/lib/utils";
 
 const OPERATORS: { value: RuleOperator; label: string; hint: string; needsValue: boolean }[] = [
   { value: "eq", label: "= equals", hint: "Exact value, e.g. 15", needsValue: true },
@@ -175,7 +175,7 @@ function BaselineAudit() {
         snapshot_tag: snapshot || null,
         table_overrides: {},
         key_columns: splitList(keyCols),
-        max_discrepancies: maxDisc > 0 ? maxDisc : null,
+        max_discrepancies: toInt(maxDisc) > 0 ? toInt(maxDisc) : null,
       }),
     );
     if (r) {
@@ -255,7 +255,7 @@ function BaselineAudit() {
                 <Input mono value={keyCols} onChange={(e) => setKeyCols(e.target.value)} placeholder="auto-detect" />
               </Field>
               <Field label="Max discrepancies" className="w-[120px]">
-                <Input type="number" min={0} value={maxDisc} onChange={(e) => setMaxDisc(Number(e.target.value) || 0)} />
+                <Input type="number" min={0} step={1} value={maxDisc} onChange={(e) => setMaxDisc(toInt(e.target.value))} />
               </Field>
               <Button variant="primary" onClick={() => void runAudit()} disabled={action.isBusy("audit") || rules.length === 0}>
                 {action.isBusy("audit") ? <Spinner /> : <Play className="size-3.5" />} Run audit
@@ -412,7 +412,7 @@ function AuditResults({ report }: { report: BaselineAuditReport }) {
         <KpiCard label="Warning" value={formatNumber(s.discrepancies_by_severity.warning)} tone="warn" sub={`${s.failed_rules_by_severity.warning} failed rules`} />
         <KpiCard label="Info" value={formatNumber(s.discrepancies_by_severity.info)} tone="accent" sub={`${s.failed_rules_by_severity.info} failed rules`} />
       </div>
-      {report.truncated && <Banner tone="warn">Discrepancy list truncated — raise “Max discrepancies” or export to Excel for the full picture.</Banner>}
+      {report.truncated && <Banner tone="warn">Discrepancy list truncated at the “Max discrepancies” limit — the table and Excel export only contain the first rows. Raise “Max discrepancies” and re-run the audit for the full picture.</Banner>}
       {s.missing_mo_rules > 0 && <Banner tone="info">{s.missing_mo_rules} rules reference MOs that are not loaded in this snapshot and were skipped.</Banner>}
 
       <Panel title="Per-MO summary" icon={ListChecks}>
@@ -635,8 +635,14 @@ function SnapshotDiff() {
 
   const loadTables = useCallback(async () => {
     const r = await action.run("tables", () => api.listTables());
-    if (r) setTables(r);
-  }, [action.run]);
+    if (r) {
+      setTables(r);
+      // Persisted picks may come from another project or a dropped table.
+      const known = (name: string) => r.some((t) => t.name === name);
+      setLeft((cur) => (cur && !known(cur) ? "" : cur));
+      setRight((cur) => (cur && !known(cur) ? "" : cur));
+    }
+  }, [action.run, setLeft, setRight]);
   useEffect(() => void loadTables(), [loadTables]);
 
   const run = async () => {
@@ -647,7 +653,7 @@ function SnapshotDiff() {
         key_columns: splitList(keys),
         compare_columns: splitList(compare),
         ignore_columns: splitList(ignore),
-        max_rows: maxRows > 0 ? maxRows : null,
+        max_rows: toInt(maxRows) > 0 ? toInt(maxRows) : null,
       }),
     );
     if (r) {
@@ -724,7 +730,7 @@ function SnapshotDiff() {
             <Input mono value={ignore} onChange={(e) => setIgnore(e.target.value)} placeholder="none" />
           </Field>
           <Field label="Max rows / list" className="w-[120px]">
-            <Input type="number" min={0} value={maxRows} onChange={(e) => setMaxRows(Number(e.target.value) || 0)} />
+            <Input type="number" min={0} step={1} value={maxRows} onChange={(e) => setMaxRows(toInt(e.target.value))} />
           </Field>
           <div className="ml-auto flex gap-1.5">
             <Button variant="primary" onClick={() => void run()} disabled={!left || !right || left === right || action.isBusy("diff")}>

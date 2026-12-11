@@ -4,7 +4,7 @@ import { ModuleLayout } from "@/components/ModuleShell";
 import { INITIAL_SECTOR_SOURCE, loadSectors, SectorSourceForm, sourceReady, type SectorSourceState } from "@/components/SectorSource";
 import { Button } from "@/components/ui/Button";
 import { Badge, Banner, EmptyState, Field, Input, Panel, PathInput, Segmented, Spinner, Tabs, Toggle } from "@/components/ui/controls";
-import { useAction } from "@/hooks/useAction";
+import { errMsg, useAction } from "@/hooks/useAction";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
 import { MODULE_BY_ID } from "@/lib/modules";
@@ -147,7 +147,7 @@ function KmlGenerator() {
               <Banner
                 tone="success"
                 action={
-                  <Button size="sm" onClick={() => void revealPath(summary.path)}>
+                  <Button size="sm" onClick={() => revealPath(summary.path).catch((e: unknown) => app.notify(`Could not reveal file: ${errMsg(e)}`, "error"))}>
                     <FolderOpen className="size-3.5" /> Reveal
                   </Button>
                 }
@@ -309,7 +309,7 @@ function CsvCombiner() {
               <>
                 <Badge tone="ok">{formatBytes(summary.bytes)}</Badge>
                 <Badge>{formatDuration(summary.duration_ms)}</Badge>
-                <Button size="sm" onClick={() => void revealPath(summary.output_path)}>
+                <Button size="sm" onClick={() => revealPath(summary.output_path).catch((e: unknown) => app.notify(`Could not reveal file: ${errMsg(e)}`, "error"))}>
                   <FolderOpen className="size-3.5" /> Reveal
                 </Button>
               </>
