@@ -5,7 +5,10 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import {
   Crosshair,
+  Eye,
+  EyeOff,
   FileDown,
+  FolderOpen,
   Layers,
   LoaderCircle,
   Map as MapIcon,
@@ -16,13 +19,27 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { INITIAL_SECTOR_SOURCE, loadSectors, SectorSourceForm, sourceReady, sourceRefOf, sourceTypeOf, type SectorSourceState } from "@/components/SectorSource";
-import { Button } from "@/components/ui/Button";
-import { Badge, Banner, ConfirmButton, Input, Panel, Segmented, Spinner } from "@/components/ui/controls";
+import { Button, IconButton } from "@/components/ui/Button";
+import {
+  Banner,
+  ConfirmButton,
+  Input,
+  Panel,
+  RowActions,
+  SectionLabel,
+  Segmented,
+  SegmentedTabs,
+  Spinner,
+  Splitter,
+  Stat,
+  useSplitterSize,
+} from "@/components/ui/controls";
 import { useAction } from "@/hooks/useAction";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
@@ -120,7 +137,7 @@ function styleFor(basemap: Basemap, isDark: boolean): StyleSpec {
 
 export function GisView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.gis}>
+    <ModuleLayout module={MODULE_BY_ID.gis} compact>
       <Gis />
     </ModuleLayout>
   );
@@ -151,6 +168,7 @@ function Gis() {
   const [measurement, setMeasurement] = useState<GeodesicMeasurement | null>(null);
   const [tileError, setTileError] = useState(false);
   const [panel, setPanel] = useState<"load" | "layers">("load");
+  const [sidebarW, setSidebarW] = useSplitterSize("azimuth.gis.sidebarWidth", 330, 260, 460);
 
   const mapHost = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -209,6 +227,11 @@ function Gis() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the canvas in sync with the resizable sidebar.
+  useEffect(() => {
+    mapRef.current?.resize();
+  }, [sidebarW]);
 
   // Basemap / theme switch. Skipped on first mount: the map is created with
   // the current style already, so a second `setStyle` would just reload it.
@@ -468,107 +491,135 @@ function Gis() {
     return [...set];
   }, [dataset]);
 
+  const overlayCard = "rounded-lg border border-line bg-elevated/95 shadow-[var(--elev-popover)] backdrop-blur-sm";
+
   return (
     <div className="flex h-full min-h-0">
       {/* Control panel */}
-      <aside className="flex w-[330px] shrink-0 flex-col overflow-y-auto border-r border-line bg-panel">
-        <div className="border-b border-line p-3">
-          <Segmented
+      <aside style={{ width: sidebarW }} className="flex shrink-0 flex-col overflow-y-auto bg-panel">
+        <div className="border-b border-line-subtle p-3">
+          <SegmentedTabs
+            idBase="gis-side"
+            aria-label="Sidebar"
             value={panel}
             onChange={setPanel}
-            className="w-full"
-            options={[
-              { value: "load", label: "Load sectors" },
-              { value: "layers", label: `Saved layers (${layers.length})` },
+            className="w-full [&>.seg-item]:flex-1"
+            tabs={[
+              { value: "load", label: "Load sectors", icon: Upload },
+              { value: "layers", label: "Saved layers", icon: Layers, count: app.project ? layers.length : null },
             ]}
           />
         </div>
-        {panel === "load" ? (
-          <div className="flex flex-col gap-3 border-b border-line p-3">
-            <SectorSourceForm value={source} onChange={setSource} compact />
-            <Button variant="primary" onClick={() => void load()} disabled={!sourceReady(source) || action.isBusy("load") || (source.kind === "sql" && !app.project)}>
-              {action.isBusy("load") ? <Spinner /> : <Play className="size-3.5" />} Load onto map
-            </Button>
-            {source.kind === "sql" && !app.project && <span className="text-[11.5px] text-warn">SQL sources need an open project.</span>}
-            {app.project && (
-              <form
-                className="flex gap-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveLayer();
-                }}
-              >
-                <Input value={layerName} onChange={(e) => setLayerName(e.target.value)} placeholder="Layer name" className="min-w-0 flex-1" />
-                <Button type="submit" size="md" disabled={!layerName.trim() || !sourceReady(source)}>
-                  <Save className="size-3.5" /> Save layer
-                </Button>
-              </form>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1 border-b border-line p-2">
-            {!app.project && <div className="px-2 py-3 text-[12px] text-faint">Open a project to save and reuse layers.</div>}
-            {layers.map((l) => (
-              <div key={l.id} className={cn("group flex items-center gap-2 rounded-md px-2 py-1.5", activeLayer === l.id ? "bg-hover" : "hover:bg-hover/60")}>
-                <Layers className={cn("size-3.5 shrink-0", activeLayer === l.id ? "text-accent" : "text-faint")} />
-                <button type="button" onClick={() => void openLayer(l)} className="flex min-w-0 flex-1 flex-col text-left">
-                  <span className="truncate font-medium">{l.name}</span>
-                  <span className="truncate font-mono text-[10.5px] text-faint">
-                    {l.source_type} · {l.source_ref}
-                  </span>
-                </button>
-                {action.isBusy("layer") && activeLayer === l.id && <LoaderCircle className="size-3.5 animate-spin" />}
-                <span className="opacity-0 group-hover:opacity-100">
-                  <ConfirmButton size="icon" onConfirm={() => void deleteLayer(l.id)} title="Delete layer" confirmLabel="Del?">
-                    <Trash2 className="size-3.5" />
-                  </ConfirmButton>
-                </span>
-              </div>
-            ))}
-            {app.project && layers.length === 0 && <div className="px-2 py-3 text-[12px] text-faint">No saved layers. Load sectors and click “Save layer”.</div>}
-            {app.project && (
-              <Button size="sm" variant="ghost" className="self-start" onClick={() => void loadLayers()}>
-                <RefreshCw className="size-3.5" /> Refresh
+        <div id={`gis-side-panel-${panel}`} role="tabpanel" aria-labelledby={`gis-side-tab-${panel}`}>
+          {panel === "load" ? (
+            <div className="flex flex-col gap-3 border-b border-line-subtle p-3">
+              <SectorSourceForm value={source} onChange={setSource} compact />
+              <Button variant="primary" onClick={() => void load()} disabled={!sourceReady(source) || action.isBusy("load") || (source.kind === "sql" && !app.project)}>
+                {action.isBusy("load") ? <Spinner /> : <Play className="size-3.5" />} Load onto map
               </Button>
-            )}
-          </div>
-        )}
+              {source.kind === "sql" && !app.project && <span className="text-[11.5px] text-warn">SQL sources need an open project.</span>}
+              {app.project && (
+                <form
+                  className="flex gap-1.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveLayer();
+                  }}
+                >
+                  <Input value={layerName} onChange={(e) => setLayerName(e.target.value)} placeholder="Layer name" aria-label="Layer name" className="min-w-0 flex-1" />
+                  <Button type="submit" size="md" disabled={!layerName.trim() || !sourceReady(source) || action.isBusy("save")}>
+                    {action.isBusy("save") ? <Spinner /> : <Save className="size-3.5" />} Save layer
+                  </Button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-0.5 border-b border-line-subtle p-2">
+              {!app.project && <div className="px-2 py-3 text-[12px] text-faint">Open a project to save and reuse layers.</div>}
+              {layers.map((l) => (
+                <div
+                  key={l.id}
+                  className={cn(
+                    "group flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors duration-[120ms]",
+                    activeLayer === l.id ? "bg-active" : "hover:bg-hover",
+                  )}
+                >
+                  <Layers className={cn("size-3.5 shrink-0", activeLayer === l.id ? "text-accent" : "text-faint")} />
+                  <button
+                    type="button"
+                    onClick={() => void openLayer(l)}
+                    aria-current={activeLayer === l.id ? "true" : undefined}
+                    className="flex min-w-0 flex-1 flex-col rounded-[var(--radius-chip)] text-left"
+                  >
+                    <span className="truncate text-[12.5px] font-medium">{l.name}</span>
+                    <span className="truncate font-mono text-[10.5px] text-faint" title={`${l.source_type} · ${l.source_ref}`}>
+                      {l.source_type} · {l.source_ref}
+                    </span>
+                  </button>
+                  {action.isBusy("layer") && activeLayer === l.id && <LoaderCircle className="size-3.5 shrink-0 animate-spin text-faint" />}
+                  <RowActions>
+                    <ConfirmButton size="icon-xs" onConfirm={() => void deleteLayer(l.id)} title={`Delete layer ${l.name}`} confirmLabel="Delete?">
+                      <Trash2 className="size-3.5" />
+                    </ConfirmButton>
+                  </RowActions>
+                </div>
+              ))}
+              {app.project && layers.length === 0 && <div className="px-2 py-3 text-[12px] text-faint">No saved layers. Load sectors and click “Save layer”.</div>}
+              {app.project && (
+                <Button size="sm" variant="ghost" className="mt-1 self-start" onClick={() => void loadLayers()}>
+                  <RefreshCw className="size-3.5" /> Refresh
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
 
         {action.error && <Banner className="m-3" onClose={() => action.setError(null)}>{action.error}</Banner>}
 
         {dataset && (
           <div className="flex flex-col gap-3 p-3">
             <form onSubmit={search} className="relative">
-              <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find site or cell, press Enter" className="w-full pl-8" list="gis-search" />
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find site or cell, press Enter" aria-label="Find site or cell" className="w-full pl-8" list="gis-search" />
               <datalist id="gis-search">
                 {searchOptions.slice(0, 2000).map((o) => (
                   <option key={o} value={o} />
                 ))}
               </datalist>
             </form>
-            <div className="flex items-center gap-2">
-              <span className="text-[11.5px] font-medium text-muted">Color by</span>
-              <Segmented
-                size="sm"
-                value={colorBy}
-                onChange={(v) => {
-                  setColorBy(v);
-                  setHidden(new Set());
-                }}
-                options={[
-                  { value: "technology", label: "Technology" },
-                  { value: "band", label: "Band" },
-                ]}
-              />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Stat label="Sectors" value={formatNumber(visible.length)} />
+              <Stat label="Sites" value={formatNumber(sites.length)} />
+              {dataset.skipped_rows > 0 && <Stat label="Skipped" value={<span className="text-warn">{formatNumber(dataset.skipped_rows)}</span>} />}
             </div>
-            <div className="flex flex-col gap-0.5">
+            <SectionLabel
+              aside={
+                <Segmented
+                  size="sm"
+                  aria-label="Color by"
+                  value={colorBy}
+                  onChange={(v) => {
+                    setColorBy(v);
+                    setHidden(new Set());
+                  }}
+                  options={[
+                    { value: "technology", label: "Technology" },
+                    { value: "band", label: "Band" },
+                  ]}
+                />
+              }
+            >
+              Legend
+            </SectionLabel>
+            <div className="-mx-1 flex flex-col gap-px" role="group" aria-label="Legend visibility">
               {categories.map((c) => {
                 const off = hidden.has(c);
+                const VisIcon = off ? EyeOff : Eye;
                 return (
                   <button
                     key={c}
                     type="button"
+                    aria-pressed={!off}
                     onClick={() =>
                       setHidden((h) => {
                         const n = new Set(h);
@@ -577,109 +628,128 @@ function Gis() {
                         return n;
                       })
                     }
-                    className={cn("flex items-center gap-2 rounded px-1.5 py-1 text-left text-[12px] hover:bg-hover", off && "opacity-40")}
-                    title={off ? "Show" : "Hide"}
+                    className="group/legend flex h-7 items-center gap-2 rounded-md px-1.5 text-left text-[12px] transition-colors duration-[120ms] hover:bg-hover"
+                    title={off ? `Show ${c}` : `Hide ${c}`}
                   >
-                    <span className="size-3 rounded-sm border border-black/10" style={{ background: rgbCss(colorForCategory(c, categories, colorBy), 0.85) }} />
-                    <span className="flex-1 truncate">{c}</span>
+                    <span
+                      className={cn("size-3 shrink-0 rounded-sm border border-black/10 transition-opacity duration-[120ms]", off && "opacity-30")}
+                      style={{ background: rgbCss(colorForCategory(c, categories, colorBy), 0.85) }}
+                    />
+                    <span className={cn("flex-1 truncate", off ? "text-faint line-through decoration-faint/60" : "text-fg")}>{c}</span>
                     <span className="text-[11px] text-faint tabular-nums">{formatNumber(counts.get(c) ?? 0)}</span>
+                    <VisIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 shrink-0 transition-colors duration-[120ms]",
+                        off ? "text-faint" : "text-muted opacity-60 group-hover/legend:opacity-100",
+                      )}
+                    />
                   </button>
                 );
               })}
             </div>
-            <div className="flex flex-wrap gap-1.5 text-[11.5px] text-muted">
-              <Badge>{formatNumber(visible.length)} sectors</Badge>
-              <Badge>{formatNumber(sites.length)} sites</Badge>
-              {dataset.skipped_rows > 0 && <Badge tone="warn">{dataset.skipped_rows} skipped</Badge>}
-            </div>
             {dataset.warnings.length > 0 && <Banner tone="warn">{dataset.warnings.slice(0, 3).join(" · ")}</Banner>}
-            <Button onClick={() => void exportKml()} disabled={action.isBusy("kml") || visible.length === 0}>
-              {action.isBusy("kml") ? <Spinner /> : <FileDown className="size-3.5" />} Export KML / KMZ
-            </Button>
           </div>
         )}
       </aside>
+
+      <Splitter orientation="vertical" value={sidebarW} onChange={setSidebarW} min={260} max={460} aria-label="Resize GIS sidebar" />
 
       {/* Map */}
       <div className="relative min-w-0 flex-1">
         <div ref={mapHost} className="absolute inset-0" />
 
-        <div className="absolute top-3 left-3 z-10 flex flex-col gap-2">
-          <Segmented
-            size="sm"
-            className="shadow-pop"
-            value={basemap}
-            onChange={setBasemap}
-            options={[
-              { value: "offline", label: "Offline grid" },
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-              { value: "satellite", label: "Satellite" },
-            ]}
-          />
+        <div className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-col items-start gap-2">
+          <div role="toolbar" aria-label="Map controls" className={cn(overlayCard, "flex flex-wrap items-center gap-1 p-1")}>
+            <Segmented
+              size="sm"
+              aria-label="Basemap"
+              value={basemap}
+              onChange={setBasemap}
+              options={[
+                { value: "offline", label: "Offline grid" },
+                { value: "dark", label: "Dark" },
+                { value: "light", label: "Light" },
+                { value: "satellite", label: "Satellite" },
+              ]}
+            />
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-line" />
+            <Button size="sm" variant="ghost" onClick={() => fit()} disabled={!dataset?.bounds} title="Fit map to sectors">
+              <Crosshair className="size-3.5" /> Fit
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={measuring}
+              className={cn(measuring && "text-accent")}
+              onClick={() => setMeasuring((m) => !m)}
+              title="Measure geodesic distance and azimuth"
+            >
+              <Ruler className="size-3.5" /> Measure
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void exportKml()} disabled={!dataset || action.isBusy("kml") || visible.length === 0} title="Export visible sectors to Google Earth">
+              {action.isBusy("kml") ? <Spinner /> : <FileDown className="size-3.5" />} KML / KMZ
+            </Button>
+          </div>
           {tileError && basemap !== "offline" && (
-            <Banner tone="warn" className="max-w-[300px] bg-elevated shadow-pop" onClose={() => setTileError(false)}>
+            <Banner tone="warn" className="max-w-[320px] bg-elevated shadow-[var(--elev-popover)]" onClose={() => setTileError(false)}>
               Some map tiles could not load (offline?). Switch to “Offline grid” anytime.
             </Banner>
           )}
         </div>
 
-        <div className="absolute top-3 right-3 z-10 flex flex-col items-end gap-2">
-          <div className="flex gap-1.5">
-            <Button size="sm" className="shadow-pop" onClick={() => fit()} disabled={!dataset?.bounds}>
-              <Crosshair className="size-3.5" /> Fit
-            </Button>
-            <Button size="sm" variant={measuring ? "primary" : "secondary"} className="shadow-pop" onClick={() => setMeasuring((m) => !m)}>
-              <Ruler className="size-3.5" /> Measure
-            </Button>
-          </div>
-          {measuring && (
-            <div className="w-[230px] rounded-lg border border-line bg-elevated p-3 text-[12px] shadow-pop">
-              {measurement ? (
-                <div className="flex flex-col gap-1">
-                  <div className="text-[18px] font-semibold tabular-nums">
-                    {measurement.distance_m < 1000 ? `${measurement.distance_m.toFixed(0)} m` : `${measurement.distance_km.toFixed(3)} km`}
-                  </div>
-                  <div className="flex justify-between text-muted">
-                    <span>Azimuth A→B</span>
-                    <span className="font-mono text-fg">{measurement.initial_bearing_deg.toFixed(1)}°</span>
-                  </div>
-                  <div className="flex justify-between text-muted">
-                    <span>Back azimuth B→A</span>
-                    <span className="font-mono text-fg">{measurement.reverse_bearing_deg.toFixed(1)}°</span>
-                  </div>
-                  <span className="mt-1 text-[11px] text-faint">Click again to start a new measurement.</span>
+        {measuring && (
+          <div className={cn(overlayCard, "absolute top-3 right-3 z-10 w-[240px] p-3 text-[12px]")} aria-live="polite">
+            <SectionLabel className="mb-1.5">Measure</SectionLabel>
+            {measurement ? (
+              <div className="flex flex-col gap-1">
+                <div className="text-[18px] font-semibold tracking-tight tabular-nums">
+                  {measurement.distance_m < 1000 ? `${measurement.distance_m.toFixed(0)} m` : `${measurement.distance_km.toFixed(3)} km`}
                 </div>
-              ) : (
-                <span className="text-muted">{measurePts.length === 0 ? "Click the first point on the map." : "Click the second point."}</span>
-              )}
-            </div>
-          )}
-        </div>
+                <div className="flex justify-between text-muted">
+                  <span>Azimuth A→B</span>
+                  <span className="font-mono text-fg tabular-nums">{measurement.initial_bearing_deg.toFixed(1)}°</span>
+                </div>
+                <div className="flex justify-between text-muted">
+                  <span>Back azimuth B→A</span>
+                  <span className="font-mono text-fg tabular-nums">{measurement.reverse_bearing_deg.toFixed(1)}°</span>
+                </div>
+                <span className="mt-1 text-[11px] text-faint">Click again to start a new measurement.</span>
+              </div>
+            ) : (
+              <span className="text-muted">{measurePts.length === 0 ? "Click the first point on the map." : "Click the second point."}</span>
+            )}
+          </div>
+        )}
 
         {!dataset && (
           <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center">
-            <div className="pointer-events-auto max-w-[360px] rounded-xl border border-line bg-elevated/95 p-5 text-center shadow-pop">
+            <div className={cn(overlayCard, "pointer-events-auto max-w-[360px] rounded-xl p-5 text-center")}>
               <MapIcon className="mx-auto size-6 text-accent" />
               <div className="mt-2 text-[13.5px] font-medium">Load sectors to draw the network</div>
-              <p className="mt-1 text-[12.5px] text-muted">
+              <p className="mt-1 text-[12.5px] text-pretty text-muted">
                 Pick a CSV, Excel sheet or DuckDB query with site coordinates and azimuths. Wedges are built from azimuth, beamwidth and radius.
               </p>
+              {app.project && layers.length > 0 && (
+                <Button size="sm" className="mt-3" onClick={() => setPanel("layers")}>
+                  <FolderOpen className="size-3.5" /> Open saved layer
+                </Button>
+              )}
             </div>
           </div>
         )}
 
         {selected && (
-          <div className="animate-pop-in absolute right-3 bottom-3 z-10 flex max-h-[60%] w-[300px] flex-col overflow-hidden rounded-lg border border-line bg-elevated shadow-pop">
-            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
-              <MapPin className="size-3.5 text-accent" />
-              <span className="selectable min-w-0 flex-1 truncate font-medium">{selected.cell_name}</span>
-              <Button size="icon" variant="ghost" onClick={() => setSelected(null)} aria-label="Close inspector">
+          <div className={cn(overlayCard, "animate-pop-in absolute right-3 bottom-3 z-10 flex max-h-[60%] w-[300px] flex-col overflow-hidden")}>
+            <div className="flex items-center gap-2 border-b border-line-subtle px-3 py-2">
+              <MapPin className="size-3.5 shrink-0 text-accent" />
+              <span className="selectable min-w-0 flex-1 truncate text-[12.5px] font-medium">{selected.cell_name}</span>
+              <IconButton size="xs" label="Close inspector" onClick={() => setSelected(null)}>
                 <X className="size-3.5" />
-              </Button>
+              </IconButton>
             </div>
-            <Panel className="rounded-none border-0">
-              <dl className="max-h-[360px] divide-y divide-line overflow-y-auto text-[12px]">
+            <Panel className="rounded-none border-0 bg-transparent shadow-none">
+              <dl className="max-h-[360px] divide-y divide-line-subtle overflow-y-auto text-[12px]">
                 {(
                   [
                     ["Site", selected.site_id],
@@ -699,7 +769,7 @@ function Gis() {
                     <dt className="w-24 shrink-0 truncate text-muted" title={k}>
                       {k}
                     </dt>
-                    <dd className="selectable min-w-0 flex-1 truncate font-mono text-[11.5px]" title={v}>
+                    <dd className="selectable min-w-0 flex-1 truncate font-mono text-[11.5px] tabular-nums" title={v}>
                       {v}
                     </dd>
                   </div>

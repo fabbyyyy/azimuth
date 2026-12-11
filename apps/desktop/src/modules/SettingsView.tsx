@@ -1,7 +1,19 @@
-import { Check, FlaskConical, LoaderCircle, Monitor, Moon, Plus, Sun, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Check, CircleDot, FlaskConical, LoaderCircle, Monitor, Moon, Plus, Sun, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Banner, Field, PathInput, Select } from "@/components/ui/controls";
+import {
+  Badge,
+  Banner,
+  ConfirmButton,
+  Field,
+  Input,
+  Panel,
+  PathInput,
+  RowActions,
+  SectionLabel,
+  Segmented,
+  Select,
+} from "@/components/ui/controls";
 import type { ThemePreference } from "@/hooks/useTheme";
 import { MODULE_BY_ID } from "@/lib/modules";
 import { api, inTauri, pickFolder } from "@/lib/tauri";
@@ -31,32 +43,47 @@ function describe(c: OutputConfig): string {
   return parts.join(" · ");
 }
 
-function Section({ title, children, aside }: { title: string; children: React.ReactNode; aside?: React.ReactNode }) {
-  return (
-    <section className="rounded-lg border border-line bg-panel">
-      <div className="flex items-center border-b border-line px-4 py-2.5">
-        <h2 className="text-[12.5px] font-medium">{title}</h2>
-        <div className="ml-auto">{aside}</div>
-      </div>
-      {children}
-    </section>
-  );
-}
+const THEME_OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
 
 export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: Props) {
   const [prefs, setPrefs] = useState<UserPreferences | null>(null);
+  const [persisted, setPersisted] = useState<UserPreferences | null>(null);
   const [prefsSaved, setPrefsSaved] = useState(false);
 
   useEffect(() => {
-    if (inTauri()) void api.getPreferences().then(setPrefs).catch(() => {});
+    if (inTauri())
+      void api
+        .getPreferences()
+        .then((p) => {
+          setPrefs(p);
+          setPersisted(p);
+        })
+        .catch(() => {});
   }, []);
+
+  // Auto-fade the "Saved" confirmation.
+  useEffect(() => {
+    if (!prefsSaved) return;
+    const t = window.setTimeout(() => setPrefsSaved(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [prefsSaved]);
+
+  const prefsDirty = useMemo(
+    () => !!prefs && !!persisted && JSON.stringify(prefs) !== JSON.stringify(persisted),
+    [prefs, persisted],
+  );
 
   const savePrefs = async (next: UserPreferences) => {
     setPrefs(next);
     try {
-      setPrefs(await api.updatePreferences(next));
+      const saved = await api.updatePreferences(next);
+      setPrefs(saved);
+      setPersisted(saved);
       setPrefsSaved(true);
-      window.setTimeout(() => setPrefsSaved(false), 1500);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -109,12 +136,6 @@ export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: P
     }
   };
 
-  const themes: { id: ThemePreference; label: string; Icon: typeof Sun }[] = [
-    { id: "light", label: "Light", Icon: Sun },
-    { id: "dark", label: "Dark", Icon: Moon },
-    { id: "system", label: "System", Icon: Monitor },
-  ];
-
   const info: [string, string][] = appInfo
     ? [
         ["Version", appInfo.version],
@@ -126,32 +147,43 @@ export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: P
       ]
     : [["Runtime", "Browser preview (backend unavailable)"]];
 
+  const userPresets = presets.filter((p) => !p.builtin).length;
+
   return (
     <div className="flex min-h-full flex-col">
       <ModuleHeader module={MODULE_BY_ID.settings} />
-      <div className="flex max-w-[860px] flex-col gap-5 px-8 py-6">
-        <Section title="Appearance">
-          <div className="flex gap-2 p-4">
-            {themes.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onThemeChange(id)}
-                aria-pressed={theme === id}
+      <div className="flex max-w-[880px] flex-col gap-5 px-6 py-5">
+        <Panel title="Appearance">
+          <div className="flex flex-wrap items-center gap-4 px-4 py-3.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-[12.5px] text-fg">Theme</span>
+              <span className="text-[11px] text-faint">System follows your operating system setting.</span>
+            </div>
+            <Segmented value={theme} onChange={onThemeChange} options={THEME_OPTIONS} aria-label="Theme" />
+          </div>
+        </Panel>
+
+        <Panel
+          title="Workspace defaults"
+          aside={
+            <>
+              {prefsDirty && (
+                <span className="flex items-center gap-1 text-[11.5px] text-warn">
+                  <CircleDot className="size-3" /> Unsaved changes
+                </span>
+              )}
+              <span
+                aria-live="polite"
                 className={cn(
-                  "flex h-9 items-center gap-2 rounded-md border px-3 text-[12.5px]",
-                  theme === id ? "border-accent bg-accent-soft font-medium text-fg" : "border-line text-muted hover:bg-hover",
+                  "flex items-center gap-1 text-[11.5px] text-ok transition-opacity duration-300",
+                  prefsSaved && !prefsDirty ? "opacity-100" : "pointer-events-none opacity-0",
                 )}
               >
-                <Icon className="size-4" />
-                {label}
-                {theme === id && <Check className="size-3.5 text-accent" />}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section title="Defaults" aside={prefsSaved ? <span className="text-[11.5px] text-ok">Saved</span> : null}>
+                <Check className="size-3.5" /> Saved
+              </span>
+            </>
+          }
+        >
           {prefs ? (
             <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[2fr_1fr]">
               <Field label="Default output directory" hint="Pre-filled in Parse & Import when no directory is set.">
@@ -175,29 +207,38 @@ export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: P
                   ))}
                 </Select>
               </Field>
-              <div className="md:col-span-2">
-                <Button size="sm" onClick={() => void savePrefs(prefs)}>
+              <div className="flex items-center gap-2 md:col-span-2">
+                <Button size="sm" variant={prefsDirty ? "primary" : "secondary"} onClick={() => void savePrefs(prefs)}>
                   Save defaults
                 </Button>
+                {prefsDirty && persisted && (
+                  <Button size="sm" variant="ghost" onClick={() => setPrefs(persisted)}>
+                    Discard
+                  </Button>
+                )}
               </div>
             </div>
           ) : (
             <div className="px-4 py-3 text-[12.5px] text-faint">Preferences load from the desktop backend.</div>
           )}
-        </Section>
+        </Panel>
 
-        <Section
+        <Panel
           title="Output presets"
-          aside={<span className="text-[11.5px] text-faint">{presets.length} presets</span>}
+          aside={
+            <span className="text-[11.5px] text-faint tabular-nums">
+              {presets.length} presets{userPresets > 0 ? ` · ${userPresets} custom` : ""}
+            </span>
+          }
         >
-          <div className="divide-y divide-line">
+          <div className="divide-y divide-line-subtle">
             {presets.map((p) => (
-              <div key={p.id} className="group flex items-center gap-3 px-4 py-2.5">
+              <div key={p.id} className="group flex min-h-12 items-center gap-3 px-4 py-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-[13px] font-medium">{p.name}</span>
+                    <span className="truncate text-[12.5px] font-medium">{p.name}</span>
                     {p.builtin ? (
-                      <span className="rounded bg-subtle px-1.5 py-px text-[10.5px] text-muted">Built-in</span>
+                      <Badge>Built-in</Badge>
                     ) : (
                       <span className="text-[11px] text-faint">saved {formatRelative(p.updated_at)}</span>
                     )}
@@ -205,54 +246,63 @@ export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: P
                   <div className="truncate text-[11.5px] text-muted">{describe(p.config)}</div>
                 </div>
                 {!p.builtin && (
-                  <Button variant="danger" size="icon" onClick={() => void remove(p.id)} aria-label={`Delete ${p.name}`}>
-                    <Trash2 className="size-3.5" />
-                  </Button>
+                  <RowActions>
+                    <ConfirmButton size="icon-sm" onConfirm={() => void remove(p.id)} title={`Delete ${p.name}`} confirmLabel="Delete?">
+                      <Trash2 className="size-3.5" />
+                    </ConfirmButton>
+                  </RowActions>
                 )}
               </div>
             ))}
             {presets.length === 0 && <div className="px-4 py-3 text-[12.5px] text-faint">Presets load from the desktop backend.</div>}
           </div>
           <form
-            className="flex items-center gap-2 border-t border-line bg-subtle/60 px-4 py-3"
+            className="flex flex-col gap-2 border-t border-line-subtle bg-subtle px-4 py-3"
             onSubmit={(e) => {
               e.preventDefault();
               void save();
             }}
           >
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="New preset name"
-              className="h-8 min-w-0 flex-1 rounded-md border border-line bg-panel px-2.5 text-[13px] outline-none placeholder:text-faint focus:border-accent"
-            />
-            <select
-              value={baseId}
-              onChange={(e) => setBaseId(e.target.value)}
-              className="h-8 rounded-md border border-line bg-panel px-2 text-[12.5px] outline-none focus:border-accent"
-              aria-label="Base preset"
-            >
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  from {p.name}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" size="md" disabled={busy || !newName.trim() || !baseId}>
-              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-              Save preset
-            </Button>
+            <SectionLabel>New preset</SectionLabel>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Preset name"
+                aria-label="New preset name"
+                className="min-w-[180px] flex-1"
+              />
+              <Select value={baseId} onChange={(e) => setBaseId(e.target.value)} aria-label="Base preset" className="w-[220px]">
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    from {p.name}
+                  </option>
+                ))}
+              </Select>
+              <Button type="submit" variant="primary" size="md" disabled={busy || !newName.trim() || !baseId}>
+                {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                Save preset
+              </Button>
+            </div>
           </form>
-          {error && <div className="selectable border-t border-line px-4 py-2 text-[12px] text-danger">{error}</div>}
-        </Section>
+          {error && (
+            <Banner className="m-3 mt-0" onClose={() => setError(null)}>
+              {error}
+            </Banner>
+          )}
+        </Panel>
 
         {appInfo && (
-          <Section title="Supported formats" aside={<span className="text-[11.5px] text-faint">{appInfo.vendor_formats.length} parsers</span>}>
+          <Panel
+            title="Supported formats"
+            aside={<span className="text-[11.5px] text-faint tabular-nums">{appInfo.vendor_formats.length} parsers</span>}
+            bodyClassName="overflow-hidden rounded-b-[var(--radius-panel)]"
+          >
             <FormatsTable formats={appInfo.vendor_formats} />
-          </Section>
+          </Panel>
         )}
 
-        <Section title="Diagnostics">
+        <Panel title="Diagnostics">
           <div className="flex items-center gap-3 p-4">
             <p className="flex-1 text-[12.5px] text-muted">
               Run a DuckDB self-test job to verify progress events, throughput reporting and cancellation in the Jobs drawer.
@@ -262,18 +312,20 @@ export function SettingsView({ appInfo, theme, onThemeChange, onRunSelfTest }: P
             </Button>
           </div>
           {!inTauri() && <Banner tone="warn" className="mx-4 mb-4">Backend unavailable in browser preview.</Banner>}
-        </Section>
+        </Panel>
 
-        <Section title="About">
-          <dl className="divide-y divide-line">
+        <Panel title="About">
+          <dl className="divide-y divide-line-subtle">
             {info.map(([k, v]) => (
               <div key={k} className="flex gap-4 px-4 py-2 text-[12.5px]">
                 <dt className="w-36 shrink-0 text-muted">{k}</dt>
-                <dd className="selectable min-w-0 truncate font-mono text-[12px]">{v}</dd>
+                <dd className="selectable min-w-0 truncate font-mono text-[12px]" title={v}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>
-        </Section>
+        </Panel>
       </div>
     </div>
   );

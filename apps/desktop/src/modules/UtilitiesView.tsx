@@ -1,9 +1,25 @@
-import { FileDown, FilePlus2, FileSpreadsheet, FolderOpen, FolderPlus, Globe2, Merge, Play, X } from "lucide-react";
-import { useState } from "react";
+import { FilePlus2, FileSpreadsheet, FolderOpen, FolderPlus, Globe2, Merge, Play, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { ModuleLayout } from "@/components/ModuleShell";
 import { INITIAL_SECTOR_SOURCE, loadSectors, SectorSourceForm, sourceReady, type SectorSourceState } from "@/components/SectorSource";
 import { Button } from "@/components/ui/Button";
-import { Badge, Banner, EmptyState, Field, Input, Panel, PathInput, Segmented, Spinner, Tabs, Toggle } from "@/components/ui/controls";
+import { IconButton } from "@/components/ui/Button";
+import {
+  Badge,
+  Banner,
+  DataTable,
+  EmptyState,
+  Field,
+  Input,
+  Panel,
+  PathInput,
+  RowActions,
+  SectionLabel,
+  Segmented,
+  SegmentedTabs,
+  Spinner,
+  Switch,
+} from "@/components/ui/controls";
 import { errMsg, useAction } from "@/hooks/useAction";
 import { usePersistentState } from "@/hooks/usePersistentState";
 import { useApp } from "@/lib/appContext";
@@ -18,18 +34,54 @@ export function UtilitiesView() {
     <ModuleLayout
       module={MODULE_BY_ID.utilities}
       tabs={
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { value: "kml", label: "KML / KMZ Generator", icon: Globe2 },
-            { value: "excel", label: "CSV → Excel Combiner", icon: Merge },
-          ]}
-        />
+        <div className="flex shrink-0 items-center border-b border-line-subtle px-6 py-2">
+          <SegmentedTabs
+            idBase="utilities"
+            aria-label="Utility"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { value: "kml", label: "KML / KMZ Generator", icon: Globe2 },
+              { value: "excel", label: "CSV → Excel Combiner", icon: Merge },
+            ]}
+          />
+        </div>
       }
     >
-      <div className="h-full overflow-y-auto">{tab === "kml" ? <KmlGenerator /> : <CsvCombiner />}</div>
+      <div
+        id={`utilities-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`utilities-tab-${tab}`}
+        className="h-full overflow-y-auto"
+      >
+        {tab === "kml" ? <KmlGenerator /> : <CsvCombiner />}
+      </div>
     </ModuleLayout>
+  );
+}
+
+/** Panel title with a numbered step badge. */
+function StepTitle({ n, children }: { n: number; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-2">
+      <span
+        aria-hidden
+        className="flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-soft text-[10.5px] font-semibold text-accent tabular-nums"
+      >
+        {n}
+      </span>
+      <span className="sr-only">Step {n}: </span>
+      {children}
+    </span>
+  );
+}
+
+/** Quiet settings list: rows separated by hairlines on a subtle surface. */
+function SettingsList({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-col divide-y divide-line-subtle rounded-[var(--radius-control)] border border-line-subtle bg-subtle [&>*]:px-3 [&>*]:py-2.5">
+      {children}
+    </div>
   );
 }
 
@@ -82,7 +134,7 @@ function KmlGenerator() {
 
   return (
     <div className="grid max-w-[1180px] grid-cols-1 gap-5 px-6 py-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <Panel title="1 · Input & column mapping" icon={FileSpreadsheet}>
+      <Panel title={<StepTitle n={1}>Input &amp; column mapping</StepTitle>}>
         <div className="p-4">
           <SectorSourceForm value={source} onChange={setSource} />
           {source.kind === "sql" && !app.project && <Banner tone="warn" className="mt-3">SQL input needs an open project.</Banner>}
@@ -90,13 +142,13 @@ function KmlGenerator() {
       </Panel>
 
       <div className="flex flex-col gap-5">
-        <Panel title="2 · Options" icon={Globe2}>
+        <Panel title={<StepTitle n={2}>Options</StepTitle>}>
           <div className="flex flex-col gap-4 p-4">
             <Field label="Document name">
               <Input value={docName} onChange={(e) => setDocName(e.target.value)} />
             </Field>
             <div className="flex flex-wrap items-end gap-4">
-              <Field label="Color sectors by">
+              <Field label="Color sectors by" className="w-auto">
                 <Segmented
                   value={colorBy}
                   onChange={setColorBy}
@@ -108,25 +160,51 @@ function KmlGenerator() {
               </Field>
               <Field label="Fill opacity">
                 <div className="flex h-8 items-center gap-2">
-                  <input type="range" min={10} max={100} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} className="accent-[var(--accent)]" aria-label="Fill opacity" />
-                  <span className="w-9 text-[12px] tabular-nums">{opacity}%</span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={opacity}
+                    onChange={(e) => setOpacity(Number(e.target.value))}
+                    className="w-28 accent-[var(--accent)]"
+                    aria-label="Fill opacity"
+                  />
+                  <div className="relative">
+                    <Input
+                      type="number"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={opacity}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) setOpacity(Math.min(100, Math.max(10, Math.round(v))));
+                      }}
+                      className="w-[64px] pr-6 text-right tabular-nums"
+                      aria-label="Fill opacity percent"
+                    />
+                    <span aria-hidden className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11.5px] text-faint">
+                      %
+                    </span>
+                  </div>
                 </div>
               </Field>
               <Field label="Radius override (m)">
                 <Input type="number" min={1} value={radiusOverride} onChange={(e) => setRadiusOverride(e.target.value)} placeholder="from data" className="w-32" />
               </Field>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Toggle checked={sitePins} onChange={setSitePins} label="Site pins" hint="One placemark per site" />
-              <Toggle checked={groupByBand} onChange={setGroupByBand} label="Folder per band" />
-              <Toggle checked={labels} onChange={setLabels} label="Label sectors" />
-            </div>
+            <SettingsList>
+              <Switch layout="row" checked={sitePins} onChange={setSitePins} label="Site pins" hint="One placemark per site" />
+              <Switch layout="row" checked={groupByBand} onChange={setGroupByBand} label="Folder per band" hint="Group sectors into one folder per frequency band" />
+              <Switch layout="row" checked={labels} onChange={setLabels} label="Label sectors" hint="Show the cell name next to each wedge" />
+            </SettingsList>
           </div>
         </Panel>
 
-        <Panel title="3 · Output" icon={FileDown}>
+        <Panel title={<StepTitle n={3}>Output</StepTitle>}>
           <div className="flex flex-col gap-3 p-4">
             <Segmented
+              aria-label="Output format"
               value={format}
               onChange={(f) => {
                 setFormat(f);
@@ -139,9 +217,6 @@ function KmlGenerator() {
             />
             <PathInput kind="save" value={outPath} onChange={setOutPath} onBrowse={() => void pickOut()} placeholder={`/path/to/sectors.${format}`} />
             {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
-            <Button variant="primary" className="self-end" onClick={() => void generate()} disabled={!sourceReady(source) || !outPath.trim() || action.isBusy()}>
-              {action.isBusy() ? <Spinner /> : <Play className="size-3.5" />} Generate {format.toUpperCase()}
-            </Button>
             {loaded && loaded.warnings.length > 0 && <Banner tone="warn">{loaded.warnings.slice(0, 3).join(" · ")}</Banner>}
             {summary && (
               <Banner
@@ -157,6 +232,14 @@ function KmlGenerator() {
                 {loaded && loaded.skipped_rows > 0 && <> · {loaded.skipped_rows} input rows skipped</>}
               </Banner>
             )}
+          </div>
+          <div className="flex items-center gap-3 rounded-b-[var(--radius-panel)] border-t border-line-subtle bg-subtle px-4 py-3">
+            <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">
+              {!sourceReady(source) ? "Choose an input in step 1." : !outPath.trim() ? "Choose where to save the file." : `Ready to write ${format.toUpperCase()}.`}
+            </span>
+            <Button variant="primary" onClick={() => void generate()} disabled={!sourceReady(source) || !outPath.trim() || action.isBusy()}>
+              {action.isBusy() ? <Spinner /> : <Play className="size-3.5" />} Generate {format.toUpperCase()}
+            </Button>
           </div>
         </Panel>
       </div>
@@ -235,28 +318,25 @@ function CsvCombiner() {
             <code className="font-mono">.tsv</code> and <code className="font-mono">.txt</code> inside.
           </EmptyState>
         ) : (
-          <ul className="max-h-[340px] divide-y divide-line overflow-y-auto">
+          <ul className="max-h-[340px] divide-y divide-line-subtle overflow-y-auto">
             {inputs.map((p) => (
-              <li key={p} className="group flex items-center gap-2 px-4 py-1.5">
+              <li key={p} className="group flex min-h-9 items-center gap-2 px-4 py-1 hover:bg-hover">
                 <FileSpreadsheet className="size-3.5 shrink-0 text-faint" />
                 <span className="truncate font-medium">{baseName(p)}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint" title={p}>
                   {shortPath(p, 3)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setInputs((c) => c.filter((x) => x !== p))}
-                  className="flex size-6 items-center justify-center rounded text-faint opacity-0 group-hover:opacity-100 hover:bg-hover hover:text-fg"
-                  aria-label={`Remove ${baseName(p)}`}
-                >
-                  <X className="size-3.5" />
-                </button>
+                <RowActions>
+                  <IconButton size="xs" label={`Remove ${baseName(p)}`} onClick={() => setInputs((c) => c.filter((x) => x !== p))}>
+                    <X className="size-3.5" />
+                  </IconButton>
+                </RowActions>
               </li>
             ))}
           </ul>
         )}
         <form
-          className="flex gap-2 border-t border-line p-3"
+          className="flex gap-2 border-t border-line-subtle p-3"
           onSubmit={(e) => {
             e.preventDefault();
             add(draft.split(/\n/).map((s) => s.trim()));
@@ -276,14 +356,17 @@ function CsvCombiner() {
         <Panel title="Options" icon={Merge}>
           <div className="flex flex-col gap-4 p-4">
             <Field label="Input delimiter">
-              <Segmented value={delimiter} onChange={setDelimiter} options={DELIMS} />
+              <Segmented aria-label="Input delimiter" value={delimiter} onChange={setDelimiter} options={DELIMS} />
             </Field>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Toggle checked={autoNumeric} onChange={setAutoNumeric} label="Auto numeric" hint="Numbers become real Excel numbers" />
-              <Toggle checked={freeze} onChange={setFreeze} label="Freeze header row" />
-              <Toggle checked={autofilter} onChange={setAutofilter} label="Auto-filter" hint="Filter buttons on the header" />
-              <Toggle checked={autofit} onChange={setAutofit} label="Auto-fit columns" />
-              <Toggle checked={recursive} onChange={setRecursive} label="Include sub-folders" />
+            <div className="flex flex-col gap-2">
+              <SectionLabel>Workbook</SectionLabel>
+              <SettingsList>
+                <Switch layout="row" checked={autoNumeric} onChange={setAutoNumeric} label="Auto numeric" hint="Numbers become real Excel numbers" />
+                <Switch layout="row" checked={freeze} onChange={setFreeze} label="Freeze header row" hint="Keep the header visible while scrolling" />
+                <Switch layout="row" checked={autofilter} onChange={setAutofilter} label="Auto-filter" hint="Filter buttons on the header" />
+                <Switch layout="row" checked={autofit} onChange={setAutofit} label="Auto-fit columns" hint="Size columns to their content" />
+                <Switch layout="row" checked={recursive} onChange={setRecursive} label="Include sub-folders" hint="Scan added folders recursively" />
+              </SettingsList>
             </div>
             <Field label="Output workbook">
               <PathInput
@@ -295,7 +378,12 @@ function CsvCombiner() {
               />
             </Field>
             {action.error && <Banner onClose={() => action.setError(null)}>{action.error}</Banner>}
-            <Button variant="primary" className="self-end" onClick={() => void combine()} disabled={inputs.length === 0 || !outPath.trim() || action.isBusy()}>
+          </div>
+          <div className="flex items-center gap-3 rounded-b-[var(--radius-panel)] border-t border-line-subtle bg-subtle px-4 py-3">
+            <span className="min-w-0 flex-1 truncate text-[11.5px] text-faint tabular-nums">
+              {inputs.length === 0 ? "Add at least one CSV file or folder." : `${inputs.length} input${inputs.length === 1 ? "" : "s"} queued`}
+            </span>
+            <Button variant="primary" onClick={() => void combine()} disabled={inputs.length === 0 || !outPath.trim() || action.isBusy()}>
               {action.isBusy() ? <Spinner /> : <Merge className="size-3.5" />} Combine into Excel
             </Button>
           </div>
@@ -315,47 +403,50 @@ function CsvCombiner() {
               </>
             }
           >
-            <div className="selectable border-b border-line px-4 py-2 font-mono text-[11.5px] text-muted">{summary.output_path}</div>
-            <table className="w-full text-left text-[12.5px]">
-              <thead className="border-b border-line text-[11px] text-muted">
+            <div className="selectable truncate border-b border-line-subtle px-4 py-2 font-mono text-[11.5px] text-muted" title={summary.output_path}>
+              {summary.output_path}
+            </div>
+            <DataTable
+              className="max-h-[360px] rounded-t-none rounded-b-[var(--radius-panel)] border-0"
+              tableClassName="[&_td:first-child]:pl-4 [&_th:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:last-child]:pr-4 [&_tfoot_td]:h-9 [&_tfoot_td]:px-3 [&_tfoot_td]:bg-subtle [&_tfoot_td]:sticky [&_tfoot_td]:bottom-0 [&_tfoot_td]:border-t [&_tfoot_td]:border-line"
+            >
+              <thead>
                 <tr>
-                  <th className="px-4 py-1.5 font-medium">Sheet</th>
-                  <th className="px-4 py-1.5 font-medium">Source</th>
-                  <th className="px-4 py-1.5 text-right font-medium">Rows</th>
-                  <th className="px-4 py-1.5 text-right font-medium">Cols</th>
-                  <th className="px-4 py-1.5 font-medium">Delim.</th>
+                  <th>Sheet</th>
+                  <th>Source</th>
+                  <th className="text-right">Rows</th>
+                  <th className="text-right">Cols</th>
+                  <th>Delim.</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
+              <tbody>
                 {summary.sheets.map((s) => (
                   <tr key={s.sheet_name}>
-                    <td className="px-4 py-1.5 font-medium">
-                      {s.sheet_name}
-                      {s.truncated && (
-                        <Badge tone="warn" className="ml-2">
-                          truncated
-                        </Badge>
-                      )}
+                    <td className="font-medium">
+                      <span className="flex items-center gap-2">
+                        <span className="truncate">{s.sheet_name}</span>
+                        {s.truncated && <Badge tone="warn">truncated</Badge>}
+                      </span>
                     </td>
-                    <td className="max-w-[200px] truncate px-4 py-1.5 font-mono text-[11px] text-muted" title={s.source_file}>
+                    <td className="max-w-[200px] truncate font-mono text-[11px] text-muted" title={s.source_file}>
                       {baseName(s.source_file)}
                     </td>
-                    <td className="px-4 py-1.5 text-right tabular-nums">{formatNumber(s.rows)}</td>
-                    <td className="px-4 py-1.5 text-right tabular-nums">{s.columns}</td>
-                    <td className="px-4 py-1.5 font-mono text-[11.5px]">{s.delimiter === "\t" ? "Tab" : s.delimiter === " " ? "Space" : s.delimiter}</td>
+                    <td className="text-right tabular-nums">{formatNumber(s.rows)}</td>
+                    <td className="text-right tabular-nums">{s.columns}</td>
+                    <td className="font-mono text-[11.5px]">{s.delimiter === "\t" ? "Tab" : s.delimiter === " " ? "Space" : s.delimiter}</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot className="border-t border-line text-[12px] font-medium">
+              <tfoot className="text-[12px] font-medium">
                 <tr>
-                  <td className="px-4 py-1.5" colSpan={2}>
+                  <td colSpan={2}>
                     {summary.sheets.length} sheets
                   </td>
-                  <td className="px-4 py-1.5 text-right tabular-nums">{formatNumber(summary.total_rows)}</td>
+                  <td className="text-right tabular-nums">{formatNumber(summary.total_rows)}</td>
                   <td colSpan={2} />
                 </tr>
               </tfoot>
-            </table>
+            </DataTable>
           </Panel>
         )}
       </div>

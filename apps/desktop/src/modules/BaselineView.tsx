@@ -16,20 +16,23 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DataGrid } from "@/components/DataGrid";
 import { ModuleLayout } from "@/components/ModuleShell";
-import { Button } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import {
   Badge,
   Banner,
   ConfirmButton,
+  DataTable,
   EmptyState,
   Field,
   Input,
   KpiCard,
   Panel,
+  RowActions,
+  SectionLabel,
   Segmented,
+  SegmentedTabs,
   Select,
   Spinner,
-  Tabs,
   Textarea,
 } from "@/components/ui/controls";
 import { Modal } from "@/components/ui/Modal";
@@ -68,7 +71,10 @@ const OPERATORS: { value: RuleOperator; label: string; hint: string; needsValue:
 const opText = (op: string) => OPERATORS.find((o) => o.value === op)?.label ?? op;
 
 const SEVERITIES: Severity[] = ["critical", "warning", "info"];
-const sevTone = (s: string) => (s === "critical" ? "danger" : s === "warning" ? "warn" : "accent") as "danger" | "warn" | "accent";
+const sevTone = (s: string) => (s === "critical" ? "danger" : s === "warning" ? "warn" : "live") as "danger" | "warn" | "live";
+
+/** Inset the first/last DataTable columns to line up with the module gutter. */
+const EDGE_PAD = "[&_td:first-child]:pl-4 [&_th:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:last-child]:pr-4";
 
 export function BaselineView() {
   const [tab, setTab] = usePersistentState<"audit" | "diff">("azimuth.baseline.tab", "audit");
@@ -78,17 +84,23 @@ export function BaselineView() {
       requireProject
       projectWhat="baseline rules and audits"
       tabs={
-        <Tabs
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { value: "audit", label: "Baseline Audit", icon: ShieldCheck },
-            { value: "diff", label: "Snapshot Diff (A vs B)", icon: GitCompareArrows },
-          ]}
-        />
+        <div className="flex shrink-0 items-center border-b border-line-subtle px-6 py-2">
+          <SegmentedTabs
+            idBase="baseline"
+            aria-label="Baseline mode"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { value: "audit", label: "Baseline Audit", icon: ShieldCheck },
+              { value: "diff", label: "Snapshot Diff (A vs B)", icon: GitCompareArrows },
+            ]}
+          />
+        </div>
       }
     >
-      {tab === "audit" ? <BaselineAudit /> : <SnapshotDiff />}
+      <div id={`baseline-panel-${tab}`} role="tabpanel" aria-labelledby={`baseline-tab-${tab}`} className="h-full min-h-0">
+        {tab === "audit" ? <BaselineAudit /> : <SnapshotDiff />}
+      </div>
     </ModuleLayout>
   );
 }
@@ -197,26 +209,37 @@ function BaselineAudit() {
     <div className="flex h-full min-h-0">
       {/* Sets */}
       <aside className="flex w-[250px] shrink-0 flex-col border-r border-line bg-panel">
-        <div className="flex items-center gap-1 border-b border-line px-3 py-2">
-          <span className="flex-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Baseline sets</span>
+        <div className="flex min-h-10 items-center gap-1 border-b border-line-subtle px-3 py-1.5">
+          <SectionLabel className="flex-1">Baseline sets</SectionLabel>
           <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
             <Plus className="size-3.5" /> New
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-1.5">
           {sets.map((s) => (
-            <div key={s.id} className={cn("group flex items-center gap-1 rounded-md pr-1", setId === s.id ? "bg-hover" : "hover:bg-hover/60")}>
-              <button type="button" onClick={() => setSetId(s.id)} className="flex min-w-0 flex-1 flex-col px-2.5 py-1.5 text-left">
-                <span className="truncate font-medium">{s.name}</span>
-                <span className="truncate text-[11px] text-muted">
+            <div
+              key={s.id}
+              className={cn(
+                "group flex items-center gap-1 rounded-md pr-1 transition-colors duration-[120ms]",
+                setId === s.id ? "bg-active" : "hover:bg-hover",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setSetId(s.id)}
+                aria-current={setId === s.id ? "true" : undefined}
+                className="flex min-w-0 flex-1 flex-col rounded-md px-2.5 py-1.5 text-left"
+              >
+                <span className={cn("truncate text-[12.5px] font-medium", setId === s.id && "text-fg")}>{s.name}</span>
+                <span className="truncate text-[11px] text-muted tabular-nums">
                   {s.rule_count} rules{s.vendor ? ` · ${s.vendor}` : ""}
                 </span>
               </button>
-              <span className="opacity-0 group-hover:opacity-100">
-                <ConfirmButton size="icon" onConfirm={() => void deleteSet(s.id)} title="Delete set" confirmLabel="Del?">
+              <RowActions>
+                <ConfirmButton size="icon-xs" onConfirm={() => void deleteSet(s.id)} title={`Delete set ${s.name}`} confirmLabel="Delete?">
                   <Trash2 className="size-3.5" />
                 </ConfirmButton>
-              </span>
+              </RowActions>
             </div>
           ))}
           {sets.length === 0 && !action.isBusy("sets") && <div className="px-3 py-6 text-center text-[12px] text-faint">No baseline sets yet.</div>}
@@ -234,44 +257,52 @@ function BaselineAudit() {
         ) : (
           <>
             {/* Runner bar */}
-            <div className="flex flex-wrap items-end gap-3 border-b border-line px-5 py-3">
-              <div className="min-w-0 flex-1">
-                <h2 className="truncate text-[14px] font-semibold">{current.name}</h2>
-                <p className="truncate text-[12px] text-muted">{current.description || `${current.rule_count} rules${current.vendor ? ` · ${current.vendor}` : ""}`}</p>
+            <div className="flex flex-col gap-3 border-b border-line-subtle px-6 py-3">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate text-[14px] font-semibold tracking-tight">{current.name}</h2>
+                  <p className="truncate text-[12px] text-muted">{current.description || `${current.rule_count} rules${current.vendor ? ` · ${current.vendor}` : ""}`}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button onClick={() => void exportAudit()} disabled={!report || action.isBusy("export")}>
+                    {action.isBusy("export") ? <Spinner /> : <FileSpreadsheet className="size-3.5" />} Export Excel
+                  </Button>
+                  <Button variant="primary" onClick={() => void runAudit()} disabled={action.isBusy("audit") || rules.length === 0}>
+                    {action.isBusy("audit") ? <Spinner /> : <Play className="size-3.5" />} Run audit
+                  </Button>
+                </div>
               </div>
-              <Field label="Snapshot" className="w-[200px]">
-                <Select value={snapshot} onChange={(e) => setSnapshot(e.target.value)}>
-                  <option value="">Latest / untagged tables</option>
-                  {snapshots
-                    .filter((s) => s.snapshot_tag)
-                    .map((s) => (
-                      <option key={s.snapshot_tag!} value={s.snapshot_tag!}>
-                        {s.snapshot_tag} ({s.dataset_count} MOs)
-                      </option>
-                    ))}
-                </Select>
-              </Field>
-              <Field label="Key columns" className="w-[180px]">
-                <Input mono value={keyCols} onChange={(e) => setKeyCols(e.target.value)} placeholder="auto-detect" />
-              </Field>
-              <Field label="Max discrepancies" className="w-[120px]">
-                <Input type="number" min={0} step={1} value={maxDisc} onChange={(e) => setMaxDisc(toInt(e.target.value))} />
-              </Field>
-              <Button variant="primary" onClick={() => void runAudit()} disabled={action.isBusy("audit") || rules.length === 0}>
-                {action.isBusy("audit") ? <Spinner /> : <Play className="size-3.5" />} Run audit
-              </Button>
-              <Button onClick={() => void exportAudit()} disabled={!report || action.isBusy("export")}>
-                {action.isBusy("export") ? <Spinner /> : <FileSpreadsheet className="size-3.5" />} Export Excel
-              </Button>
+              <div className="flex flex-wrap items-end gap-3 rounded-[var(--radius-panel)] border border-line-subtle bg-subtle px-3 py-2.5" role="group" aria-label="Audit scope">
+                <Field label="Snapshot" className="w-[220px]">
+                  <Select value={snapshot} onChange={(e) => setSnapshot(e.target.value)}>
+                    <option value="">Latest / untagged tables</option>
+                    {snapshots
+                      .filter((s) => s.snapshot_tag)
+                      .map((s) => (
+                        <option key={s.snapshot_tag!} value={s.snapshot_tag!}>
+                          {s.snapshot_tag} ({s.dataset_count} MOs)
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+                <Field label="Key columns" className="w-[200px]">
+                  <Input mono value={keyCols} onChange={(e) => setKeyCols(e.target.value)} placeholder="auto-detect" />
+                </Field>
+                <Field label="Max discrepancies" className="w-[140px]">
+                  <Input type="number" min={0} step={1} value={maxDisc} onChange={(e) => setMaxDisc(toInt(e.target.value))} className="tabular-nums" />
+                </Field>
+              </div>
             </div>
-            {action.error && <Banner className="mx-5 mt-3" onClose={() => action.setError(null)}>{action.error}</Banner>}
-            <div className="flex items-center gap-2 px-5 pt-3">
-              <Segmented
+            {action.error && <Banner className="mx-6 mt-3" onClose={() => action.setError(null)}>{action.error}</Banner>}
+            <div className="flex items-center gap-2 px-6 pt-3">
+              <SegmentedTabs
+                idBase="baseline-audit"
+                aria-label="Audit view"
                 value={view}
                 onChange={setView}
-                options={[
-                  { value: "rules", label: `Rules (${rules.length})` },
-                  { value: "results", label: report ? `Results (${formatNumber(report.summary.total_discrepancies)})` : "Results" },
+                tabs={[
+                  { value: "rules", label: "Rules", icon: ListChecks, count: formatNumber(rules.length) },
+                  { value: "results", label: "Results", icon: ShieldCheck, count: report ? formatNumber(report.summary.total_discrepancies) : null },
                 ]}
               />
               {view === "rules" && (
@@ -286,7 +317,12 @@ function BaselineAudit() {
               )}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+            <div
+              id={`baseline-audit-panel-${view}`}
+              role="tabpanel"
+              aria-labelledby={`baseline-audit-tab-${view}`}
+              className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-3"
+            >
               {view === "rules" ? (
                 <RulesTable rules={rules} onEdit={setEditRule} onDelete={(id) => void deleteRule(id)} onImport={() => void importRules()} />
               ) : report ? (
@@ -337,56 +373,70 @@ function RulesTable({ rules, onEdit, onDelete, onImport }: { rules: BaselineRule
     );
   }
   return (
-    <div className="flex flex-col gap-2">
-      <div className="relative w-72">
-        <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter rules" className="w-full pl-8" />
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex items-center gap-3">
+        <div className="relative w-72">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter rules" aria-label="Filter rules" className="w-full pl-8" />
+        </div>
+        {q && (
+          <span className="text-[11.5px] text-muted tabular-nums">
+            {formatNumber(filtered.length)} of {formatNumber(rules.length)}
+          </span>
+        )}
       </div>
-      <div className="overflow-hidden rounded-lg border border-line bg-panel">
-        <table className="w-full text-left text-[12.5px]">
-          <thead className="border-b border-line bg-subtle text-[11px] text-muted">
-            <tr>
-              <th className="px-3 py-2 font-medium">MO</th>
-              <th className="px-3 py-2 font-medium">Parameter</th>
-              <th className="px-3 py-2 font-medium">Operator</th>
-              <th className="px-3 py-2 font-medium">Expected</th>
-              <th className="px-3 py-2 font-medium">Severity</th>
-              <th className="px-3 py-2 font-medium">Filter</th>
-              <th className="px-3 py-2 font-medium">Description</th>
-              <th className="w-[80px]" />
+      <DataTable className="min-h-[240px] flex-1" tableClassName={EDGE_PAD}>
+        <thead>
+          <tr>
+            <th>MO</th>
+            <th>Parameter</th>
+            <th>Operator</th>
+            <th>Expected</th>
+            <th>Severity</th>
+            <th>Filter</th>
+            <th>Description</th>
+            <th className="w-[72px]">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {filtered.map((r) => (
+            <tr key={r.id} className="group">
+              <td className="selectable font-mono text-[12px]">{r.mo_name}</td>
+              <td className="selectable font-mono text-[12px] font-medium">{r.param_name}</td>
+              <td className="text-muted">{opText(r.operator)}</td>
+              <td className="selectable font-mono text-[12px]">{r.expected_value ?? <span className="text-faint">—</span>}</td>
+              <td>
+                <Badge tone={sevTone(r.severity)}>{r.severity}</Badge>
+              </td>
+              <td className="selectable max-w-[200px] truncate font-mono text-[11px] text-muted" title={r.filter_expr ?? ""}>
+                {r.filter_expr ?? <span className="text-faint">—</span>}
+              </td>
+              <td className="max-w-[260px] truncate text-muted" title={r.description ?? ""}>
+                {r.description ?? <span className="text-faint">—</span>}
+              </td>
+              <td>
+                <RowActions className="justify-end">
+                  <IconButton size="xs" label={`Edit rule ${r.mo_name}.${r.param_name}`} onClick={() => onEdit(r)}>
+                    <Pencil className="size-3.5" />
+                  </IconButton>
+                  <ConfirmButton size="icon-xs" onConfirm={() => onDelete(r.id)} title={`Delete rule ${r.mo_name}.${r.param_name}`} confirmLabel="Delete?">
+                    <Trash2 className="size-3.5" />
+                  </ConfirmButton>
+                </RowActions>
+              </td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {filtered.map((r) => (
-              <tr key={r.id} className="group hover:bg-hover/50">
-                <td className="selectable px-3 py-1.5 font-mono text-[12px]">{r.mo_name}</td>
-                <td className="selectable px-3 py-1.5 font-mono text-[12px] font-medium">{r.param_name}</td>
-                <td className="px-3 py-1.5 text-muted">{opText(r.operator)}</td>
-                <td className="selectable px-3 py-1.5 font-mono text-[12px]">{r.expected_value ?? "—"}</td>
-                <td className="px-3 py-1.5">
-                  <Badge tone={sevTone(r.severity)}>{r.severity}</Badge>
-                </td>
-                <td className="selectable max-w-[200px] truncate px-3 py-1.5 font-mono text-[11px] text-muted" title={r.filter_expr ?? ""}>
-                  {r.filter_expr ?? "—"}
-                </td>
-                <td className="max-w-[260px] truncate px-3 py-1.5 text-muted" title={r.description ?? ""}>
-                  {r.description ?? "—"}
-                </td>
-                <td className="px-2 py-1">
-                  <div className="flex justify-end gap-0.5 opacity-60 group-hover:opacity-100">
-                    <Button size="icon" variant="ghost" onClick={() => onEdit(r)} aria-label="Edit rule">
-                      <Pencil className="size-3.5" />
-                    </Button>
-                    <ConfirmButton size="icon" onConfirm={() => onDelete(r.id)} title="Delete rule" confirmLabel="Del?">
-                      <Trash2 className="size-3.5" />
-                    </ConfirmButton>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+          {filtered.length === 0 && (
+            <tr>
+              <td colSpan={8} className="text-center text-faint">
+                No rules match “{q}”.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </DataTable>
     </div>
   );
 }
@@ -403,55 +453,108 @@ function AuditResults({ report }: { report: BaselineAuditReport }) {
         .map<Json[]>((d) => [d.severity, d.mo_name, d.key_id, d.param_name, opText(d.operator), d.expected_value, d.actual_value, d.table_name]),
     [report, sev, mo, q],
   );
+  const passRate = s.evaluated_rules > 0 ? (s.passed_rules / s.evaluated_rules) * 100 : 0;
+  const passTone = passRate >= 95 ? "bg-ok" : passRate >= 80 ? "bg-warn" : "bg-danger";
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <KpiCard label="Rules evaluated" value={formatNumber(s.evaluated_rules)} sub={`${formatNumber(s.total_rules)} total · ${s.skipped_rules} skipped`} />
-        <KpiCard label="Passed" value={formatNumber(s.passed_rules)} tone="ok" sub={`${formatNumber(s.total_checked_rows)} rows checked`} />
-        <KpiCard label="Critical" value={formatNumber(s.discrepancies_by_severity.critical)} tone="danger" sub={`${s.failed_rules_by_severity.critical} failed rules`} />
-        <KpiCard label="Warning" value={formatNumber(s.discrepancies_by_severity.warning)} tone="warn" sub={`${s.failed_rules_by_severity.warning} failed rules`} />
-        <KpiCard label="Info" value={formatNumber(s.discrepancies_by_severity.info)} tone="accent" sub={`${s.failed_rules_by_severity.info} failed rules`} />
+        <KpiCard size="sm" label="Rules evaluated" value={formatNumber(s.evaluated_rules)} sub={`${formatNumber(s.total_rules)} total · ${s.skipped_rules} skipped`} />
+        <KpiCard
+          size="sm"
+          label="Passed"
+          value={formatNumber(s.passed_rules)}
+          tone="ok"
+          title={`${passRate.toFixed(1)}% of evaluated rules passed · ${formatNumber(s.total_checked_rows)} rows checked`}
+          sub={
+            <span className="mt-1 flex items-center gap-2">
+              <span
+                role="meter"
+                aria-label="Pass rate"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(passRate)}
+                className="relative h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-active"
+              >
+                <span className={cn("absolute inset-y-0 left-0 rounded-full", passTone)} style={{ width: `${passRate}%` }} />
+              </span>
+              <span className="shrink-0 text-muted tabular-nums">{passRate.toFixed(passRate >= 99.95 || passRate === 0 ? 0 : 1)}%</span>
+            </span>
+          }
+        />
+        <KpiCard size="sm" label="Critical" value={formatNumber(s.discrepancies_by_severity.critical)} tone="danger" sub={`${s.failed_rules_by_severity.critical} failed rules`} />
+        <KpiCard size="sm" label="Warning" value={formatNumber(s.discrepancies_by_severity.warning)} tone="warn" sub={`${s.failed_rules_by_severity.warning} failed rules`} />
+        <KpiCard size="sm" label="Info" value={formatNumber(s.discrepancies_by_severity.info)} tone="live" sub={`${s.failed_rules_by_severity.info} failed rules`} />
       </div>
       {report.truncated && <Banner tone="warn">Discrepancy list truncated at the “Max discrepancies” limit — the table and Excel export only contain the first rows. Raise “Max discrepancies” and re-run the audit for the full picture.</Banner>}
       {s.missing_mo_rules > 0 && <Banner tone="info">{s.missing_mo_rules} rules reference MOs that are not loaded in this snapshot and were skipped.</Banner>}
 
-      <Panel title="Per-MO summary" icon={ListChecks}>
-        <table className="w-full text-left text-[12.5px]">
-          <thead className="border-b border-line text-[11px] text-muted">
+      <Panel
+        title="Per-MO summary"
+        icon={ListChecks}
+        aside={
+          mo ? (
+            <Button size="xs" variant="ghost" onClick={() => setMo("")}>
+              <X className="size-3" /> Clear MO filter
+            </Button>
+          ) : (
+            <span className="text-[11.5px] text-faint">Select an MO to filter discrepancies</span>
+          )
+        }
+      >
+        <DataTable className="max-h-[280px] rounded-t-none border-0" tableClassName={EDGE_PAD}>
+          <thead>
             <tr>
-              <th className="px-3 py-2 font-medium">MO</th>
-              <th className="px-3 py-2 font-medium">Table</th>
-              <th className="px-3 py-2 text-right font-medium">Rules</th>
-              <th className="px-3 py-2 text-right font-medium">Passed</th>
-              <th className="px-3 py-2 text-right font-medium">Failed</th>
-              <th className="px-3 py-2 text-right font-medium">Skipped</th>
-              <th className="px-3 py-2 text-right font-medium">Discrepancies</th>
+              <th>MO</th>
+              <th>Table</th>
+              <th className="text-right">Rules</th>
+              <th className="text-right">Passed</th>
+              <th className="text-right">Failed</th>
+              <th className="text-right">Skipped</th>
+              <th className="text-right">Discrepancies</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line">
-            {s.per_mo.map((m) => (
-              <tr key={m.mo_name} className="cursor-pointer hover:bg-hover/50" onClick={() => setMo(mo === m.mo_name ? "" : m.mo_name)}>
-                <td className={cn("px-3 py-1.5 font-mono text-[12px]", mo === m.mo_name && "font-semibold text-accent")}>{m.mo_name}</td>
-                <td className="px-3 py-1.5 font-mono text-[11.5px] text-muted">{m.table_name ?? <Badge tone="warn">not loaded</Badge>}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{m.rules}</td>
-                <td className="px-3 py-1.5 text-right text-ok tabular-nums">{m.passed}</td>
-                <td className={cn("px-3 py-1.5 text-right tabular-nums", m.failed > 0 && "text-danger")}>{m.failed}</td>
-                <td className="px-3 py-1.5 text-right text-muted tabular-nums">{m.skipped}</td>
-                <td className="px-3 py-1.5 text-right font-medium tabular-nums">{formatNumber(m.discrepancies)}</td>
-              </tr>
-            ))}
+          <tbody>
+            {s.per_mo.map((m) => {
+              const active = mo === m.mo_name;
+              return (
+                <tr key={m.mo_name} className={cn(active && "bg-accent-soft")}>
+                  <td>
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setMo(active ? "" : m.mo_name)}
+                      title={active ? "Show all MOs" : `Filter discrepancies to ${m.mo_name}`}
+                      className={cn(
+                        "-mx-1.5 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[12px] transition-colors duration-[120ms] hover:bg-hover hover:text-fg",
+                        active ? "font-semibold text-accent" : "text-fg",
+                      )}
+                    >
+                      {m.mo_name}
+                    </button>
+                  </td>
+                  <td className="font-mono text-[11.5px] text-muted">{m.table_name ?? <Badge tone="warn">not loaded</Badge>}</td>
+                  <td className="text-right tabular-nums">{m.rules}</td>
+                  <td className="text-right text-ok tabular-nums">{m.passed}</td>
+                  <td className={cn("text-right tabular-nums", m.failed > 0 ? "text-danger" : "text-muted")}>{m.failed}</td>
+                  <td className="text-right text-muted tabular-nums">{m.skipped}</td>
+                  <td className="text-right font-medium tabular-nums">{formatNumber(m.discrepancies)}</td>
+                </tr>
+              );
+            })}
           </tbody>
-        </table>
+        </DataTable>
       </Panel>
 
       <Panel
         title="Discrepancies"
         icon={ShieldCheck}
+        className="min-h-[360px] flex-1"
+        bodyClassName="relative min-h-0 flex-1"
         aside={
           <>
             <div className="relative w-56">
-              <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Key, parameter or value" className="h-7 w-full pl-8" />
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Key, parameter or value" aria-label="Filter discrepancies" className="h-7 w-full pl-8" />
             </div>
             <Select value={mo} onChange={(e) => setMo(e.target.value)} className="h-7 w-40" aria-label="MO">
               <option value="">All MOs</option>
@@ -465,27 +568,25 @@ function AuditResults({ report }: { report: BaselineAuditReport }) {
                 <option key={x}>{x}</option>
               ))}
             </Select>
-            <span className="text-[11.5px] text-muted tabular-nums">{formatNumber(rows.length)}</span>
+            <span className="min-w-[3ch] text-right text-[11.5px] text-muted tabular-nums">{formatNumber(rows.length)}</span>
           </>
         }
       >
-        <div className="relative h-[420px]">
-          <DataGrid
-            className="absolute inset-0 rounded-b-lg"
-            columns={[{ name: "severity" }, { name: "mo_name" }, { name: "key" }, { name: "param_name" }, { name: "rule" }, { name: "expected" }, { name: "actual" }, { name: "table" }]}
-            rows={rows}
-            emptyMessage="No discrepancies — everything matches the baseline 🎉"
-            renderCell={(v, col) =>
-              col.name === "severity" ? (
-                <Badge tone={sevTone(String(v))}>{String(v)}</Badge>
-              ) : col.name === "actual" ? (
-                <span className="truncate text-danger">{v === null ? "NULL" : String(v)}</span>
-              ) : col.name === "expected" ? (
-                <span className="truncate text-ok">{v === null ? "—" : String(v)}</span>
-              ) : undefined
-            }
-          />
-        </div>
+        <DataGrid
+          className="absolute inset-0 rounded-b-[var(--radius-panel)]"
+          columns={[{ name: "severity" }, { name: "mo_name" }, { name: "key" }, { name: "param_name" }, { name: "rule" }, { name: "expected" }, { name: "actual" }, { name: "table" }]}
+          rows={rows}
+          emptyMessage="No discrepancies — everything matches the baseline 🎉"
+          renderCell={(v, col) =>
+            col.name === "severity" ? (
+              <Badge tone={sevTone(String(v))}>{String(v)}</Badge>
+            ) : col.name === "actual" ? (
+              <span className="truncate text-danger">{v === null ? "NULL" : String(v)}</span>
+            ) : col.name === "expected" ? (
+              <span className="truncate text-ok">{v === null ? "—" : String(v)}</span>
+            ) : undefined
+          }
+        />
       </Panel>
     </div>
   );
@@ -690,34 +791,45 @@ function SnapshotDiff() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-      <div className="flex flex-col gap-3 border-b border-line px-5 py-4">
+      <div className="flex flex-col gap-3 border-b border-line-subtle px-6 py-4">
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="A · Left (older)" className="min-w-[240px] flex-1">
-            <Select value={left} onChange={(e) => setLeft(e.target.value)} className="font-mono text-[12px]">
+          <Field
+            label={
+              <span className="flex items-center gap-1.5">
+                <Badge tone="danger" className="font-mono">A</Badge> Left (older)
+              </span>
+            }
+            className="min-w-[240px] flex-1"
+          >
+            <Select value={left} onChange={(e) => setLeft(e.target.value)} className="font-mono text-[12px]" aria-label="A · Left (older) table">
               {tableOptions}
             </Select>
           </Field>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="mb-0.5 h-8 w-8"
+          <IconButton
+            size="md"
+            label="Swap A and B"
             onClick={() => {
               setLeft(right);
               setRight(left);
             }}
-            title="Swap"
-            aria-label="Swap tables"
           >
             <ArrowLeftRight className="size-4" />
-          </Button>
-          <Field label="B · Right (newer)" className="min-w-[240px] flex-1">
-            <Select value={right} onChange={(e) => setRight(e.target.value)} className="font-mono text-[12px]">
+          </IconButton>
+          <Field
+            label={
+              <span className="flex items-center gap-1.5">
+                <Badge tone="ok" className="font-mono">B</Badge> Right (newer)
+              </span>
+            }
+            className="min-w-[240px] flex-1"
+          >
+            <Select value={right} onChange={(e) => setRight(e.target.value)} className="font-mono text-[12px]" aria-label="B · Right (newer) table">
               {tableOptions}
             </Select>
           </Field>
-          <Button size="icon" variant="ghost" className="mb-0.5 h-8 w-8" onClick={() => void loadTables()} aria-label="Refresh tables">
-            <RefreshCw className="size-3.5" />
-          </Button>
+          <IconButton size="md" label="Refresh tables" onClick={() => void loadTables()}>
+            {action.isBusy("tables") ? <Spinner /> : <RefreshCw className="size-3.5" />}
+          </IconButton>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Key columns" hint="Empty = auto-detect" className="w-[220px]">
@@ -730,14 +842,14 @@ function SnapshotDiff() {
             <Input mono value={ignore} onChange={(e) => setIgnore(e.target.value)} placeholder="none" />
           </Field>
           <Field label="Max rows / list" className="w-[120px]">
-            <Input type="number" min={0} step={1} value={maxRows} onChange={(e) => setMaxRows(toInt(e.target.value))} />
+            <Input type="number" min={0} step={1} value={maxRows} onChange={(e) => setMaxRows(toInt(e.target.value))} className="tabular-nums" />
           </Field>
           <div className="ml-auto flex gap-1.5">
-            <Button variant="primary" onClick={() => void run()} disabled={!left || !right || left === right || action.isBusy("diff")}>
-              {action.isBusy("diff") ? <Spinner /> : <GitCompareArrows className="size-3.5" />} Run diff
-            </Button>
             <Button onClick={() => void exportDiff()} disabled={!report || action.isBusy("export")}>
               {action.isBusy("export") ? <Spinner /> : <FileSpreadsheet className="size-3.5" />} Export Excel
+            </Button>
+            <Button variant="primary" onClick={() => void run()} disabled={!left || !right || left === right || action.isBusy("diff")}>
+              {action.isBusy("diff") ? <Spinner /> : <GitCompareArrows className="size-3.5" />} Run diff
             </Button>
           </div>
         </div>
@@ -750,12 +862,12 @@ function SnapshotDiff() {
           <code className="font-mono">EUtranCellFDD__w49</code>), then pick them as A and B to see changed parameters, added and removed rows.
         </EmptyState>
       ) : (
-        <div className="flex flex-col gap-4 px-5 py-4">
+        <div className="flex flex-1 flex-col gap-4 px-6 py-4">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <KpiCard label="Changed rows" value={formatNumber(report.changed_count)} tone="warn" sub={`${formatNumber(report.cell_change_count)} cells`} />
-            <KpiCard label="Added rows" value={formatNumber(report.added_count)} tone="ok" sub={`B has ${formatNumber(report.right_row_count)} rows`} />
-            <KpiCard label="Removed rows" value={formatNumber(report.removed_count)} tone="danger" sub={`A has ${formatNumber(report.left_row_count)} rows`} />
-            <KpiCard label="Unchanged rows" value={formatNumber(report.unchanged_count)} sub={`${report.duration_ms} ms`} />
+            <KpiCard size="sm" label="Changed rows" value={formatNumber(report.changed_count)} tone="warn" sub={`${formatNumber(report.cell_change_count)} cells`} />
+            <KpiCard size="sm" label="Added rows" value={formatNumber(report.added_count)} tone="ok" sub={`B has ${formatNumber(report.right_row_count)} rows`} />
+            <KpiCard size="sm" label="Removed rows" value={formatNumber(report.removed_count)} tone="danger" sub={`A has ${formatNumber(report.left_row_count)} rows`} />
+            <KpiCard size="sm" label="Unchanged rows" value={formatNumber(report.unchanged_count)} sub={`${report.duration_ms} ms`} />
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-muted">
             <span>Keys:</span>
@@ -771,25 +883,32 @@ function SnapshotDiff() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Segmented
+            <SegmentedTabs
+              idBase="baseline-diff"
+              aria-label="Diff view"
               value={view}
               onChange={setView}
-              options={[
-                { value: "changed", label: `Changed parameters (${formatNumber(report.cell_changes.length)})` },
-                { value: "added", label: `Added (${formatNumber(report.added_rows.length)})` },
-                { value: "removed", label: `Removed (${formatNumber(report.removed_rows.length)})` },
-                { value: "columns", label: "By column" },
+              tabs={[
+                { value: "changed", label: "Changed", count: formatNumber(report.cell_changes.length), title: "Changed parameters" },
+                { value: "added", label: "Added", count: formatNumber(report.added_rows.length) },
+                { value: "removed", label: "Removed", count: formatNumber(report.removed_rows.length) },
+                { value: "columns", label: "By column", count: formatNumber(report.column_changes.length) },
               ]}
             />
             {view === "changed" && (
               <div className="relative ml-auto w-64">
-                <Search className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-                <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter key, column, value" className="w-full pl-8" />
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+                <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter key, column, value" aria-label="Filter changed parameters" className="w-full pl-8" />
               </div>
             )}
           </div>
 
-          <div className="relative h-[460px] overflow-hidden rounded-lg border border-line">
+          <div
+            id={`baseline-diff-panel-${view}`}
+            role="tabpanel"
+            aria-labelledby={`baseline-diff-tab-${view}`}
+            className="relative min-h-[360px] flex-1 overflow-hidden rounded-[var(--radius-panel)] border border-line bg-surface"
+          >
             {view === "changed" && (
               <DataGrid
                 className="absolute inset-0"
@@ -826,33 +945,45 @@ function SnapshotDiff() {
               />
             )}
             {view === "columns" && (
-              <div className="absolute inset-0 overflow-y-auto bg-panel">
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="sticky top-0 border-b border-line bg-subtle text-[11px] text-muted">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Column</th>
-                      <th className="px-3 py-2 text-right font-medium">Changed rows</th>
-                      <th className="w-1/2 px-3 py-2" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {[...report.column_changes]
-                      .sort((a, b) => b.changed - a.changed)
-                      .map((c) => {
-                        const max = Math.max(1, ...report.column_changes.map((x) => x.changed));
-                        return (
-                          <tr key={c.column} className="cursor-pointer hover:bg-hover/50" onClick={() => { setQ(c.column); setView("changed"); }}>
-                            <td className="px-3 py-1.5 font-mono text-[12px]">{c.column}</td>
-                            <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(c.changed)}</td>
-                            <td className="px-3 py-1.5">
-                              <div className="h-1.5 rounded-full bg-warn/70" style={{ width: `${(c.changed / max) * 100}%` }} />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable className="absolute inset-0 rounded-none border-0" tableClassName={EDGE_PAD}>
+                <thead>
+                  <tr>
+                    <th>Column</th>
+                    <th className="text-right">Changed rows</th>
+                    <th className="w-1/2">
+                      <span className="sr-only">Share</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...report.column_changes]
+                    .sort((a, b) => b.changed - a.changed)
+                    .map((c) => {
+                      const max = Math.max(1, ...report.column_changes.map((x) => x.changed));
+                      return (
+                        <tr key={c.column}>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQ(c.column);
+                                setView("changed");
+                              }}
+                              title={`Show changes in ${c.column}`}
+                              className="-mx-1.5 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[12px] transition-colors duration-[120ms] hover:bg-hover hover:text-accent"
+                            >
+                              {c.column}
+                            </button>
+                          </td>
+                          <td className="text-right tabular-nums">{formatNumber(c.changed)}</td>
+                          <td>
+                            <div className="h-1.5 rounded-full bg-warn/70" style={{ width: `${(c.changed / max) * 100}%` }} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </DataTable>
             )}
           </div>
         </div>
