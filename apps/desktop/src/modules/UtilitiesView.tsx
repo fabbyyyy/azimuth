@@ -169,7 +169,7 @@ function KmlGenerator() {
                     className="w-28 accent-[var(--accent)]"
                     aria-label="Fill opacity"
                   />
-                  <div className="relative">
+                  <div className="flex items-center gap-1.5">
                     <Input
                       type="number"
                       min={10}
@@ -180,10 +180,10 @@ function KmlGenerator() {
                         const v = Number(e.target.value);
                         if (Number.isFinite(v)) setOpacity(Math.min(100, Math.max(10, Math.round(v))));
                       }}
-                      className="w-[64px] pr-6 text-right tabular-nums"
+                      className="w-24 text-right tabular-nums"
                       aria-label="Fill opacity percent"
                     />
-                    <span aria-hidden className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11.5px] text-faint">
+                    <span aria-hidden className="text-[11.5px] text-faint">
                       %
                     </span>
                   </div>
@@ -194,9 +194,9 @@ function KmlGenerator() {
               </Field>
             </div>
             <SettingsList>
-              <Switch layout="row" checked={sitePins} onChange={setSitePins} label="Site pins" hint="One placemark per site" />
-              <Switch layout="row" checked={groupByBand} onChange={setGroupByBand} label="Folder per band" hint="Group sectors into one folder per frequency band" />
-              <Switch layout="row" checked={labels} onChange={setLabels} label="Label sectors" hint="Show the cell name next to each wedge" />
+              <Switch layout="row" checked={sitePins} onChange={setSitePins} label="Site pins" />
+              <Switch layout="row" checked={groupByBand} onChange={setGroupByBand} label="Folder per band" />
+              <Switch layout="row" checked={labels} onChange={setLabels} label="Label sectors" hint="Cell name next to each wedge" />
             </SettingsList>
           </div>
         </Panel>
@@ -361,11 +361,11 @@ function CsvCombiner() {
             <div className="flex flex-col gap-2">
               <SectionLabel>Workbook</SectionLabel>
               <SettingsList>
-                <Switch layout="row" checked={autoNumeric} onChange={setAutoNumeric} label="Auto numeric" hint="Numbers become real Excel numbers" />
-                <Switch layout="row" checked={freeze} onChange={setFreeze} label="Freeze header row" hint="Keep the header visible while scrolling" />
-                <Switch layout="row" checked={autofilter} onChange={setAutofilter} label="Auto-filter" hint="Filter buttons on the header" />
-                <Switch layout="row" checked={autofit} onChange={setAutofit} label="Auto-fit columns" hint="Size columns to their content" />
-                <Switch layout="row" checked={recursive} onChange={setRecursive} label="Include sub-folders" hint="Scan added folders recursively" />
+                <Switch layout="row" checked={autoNumeric} onChange={setAutoNumeric} label="Auto numeric" hint="Numeric text written as Excel numbers" />
+                <Switch layout="row" checked={freeze} onChange={setFreeze} label="Freeze header row" />
+                <Switch layout="row" checked={autofilter} onChange={setAutofilter} label="Auto-filter" />
+                <Switch layout="row" checked={autofit} onChange={setAutofit} label="Auto-fit columns" />
+                <Switch layout="row" checked={recursive} onChange={setRecursive} label="Include sub-folders" />
               </SettingsList>
             </div>
             <Field label="Output workbook">

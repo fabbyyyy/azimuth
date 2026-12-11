@@ -269,10 +269,7 @@ function TelecomLib() {
                 </Button>
               </>
             }
-          >
-            Build a searchable reference of vendor MOs and parameters: import a vendor document, add entries manually, or let Azimuth
-            profile the tables you already loaded.
-          </EmptyState>
+          />
         </div>
       ) : (
         <DataTable

@@ -485,7 +485,7 @@ function SqlEditor({
                 />
               ) : (
                 <EmptyState icon={Database} title="No results yet">
-                  Write SQL against your DuckDB project and press <b>{modKey} + Enter</b>. Select part of the text to run only the selection.
+                  Run with <b>{modKey} + Enter</b>; a selection runs only the selected text.
                 </EmptyState>
               )}
             </div>
@@ -784,9 +784,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
 
   if (tables.length === 0) {
     return (
-      <EmptyState icon={Workflow} title="No tables to query" action={<Button onClick={() => app.navigate("parse")}>Import data</Button>}>
-        The visual builder lists the tables of your project. Parse or import data first.
-      </EmptyState>
+      <EmptyState icon={Workflow} title="No tables to query" action={<Button onClick={() => app.navigate("parse")}>Import data</Button>}/>
     );
   }
 
@@ -1040,9 +1038,7 @@ function VisualBuilder({ schema, onOpenInEditor }: { schema: AutocompleteSchema 
           {result ? (
             <DataGrid className="absolute inset-0" columns={result.columns.map((c) => ({ name: c.name, type: c.data_type }))} rows={result.rows} />
           ) : (
-            <EmptyState icon={Play} title="Build, then run">
-              The SQL preview updates as you edit. Run it here or open it in the SQL editor to refine it.
-            </EmptyState>
+            <EmptyState icon={Play} title="Build, then run" />
           )}
         </div>
       </div>

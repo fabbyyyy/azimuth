@@ -328,9 +328,7 @@ function BaselineAudit() {
               ) : report ? (
                 <AuditResults report={report} />
               ) : (
-                <EmptyState icon={ListChecks} title="No audit results yet" action={<Button variant="primary" onClick={() => void runAudit()} disabled={rules.length === 0}><Play className="size-3.5" /> Run audit</Button>}>
-                  Run the audit to compare loaded parameters against this baseline.
-                </EmptyState>
+                <EmptyState icon={ListChecks} title="No audit results yet" action={<Button variant="primary" onClick={() => void runAudit()} disabled={rules.length === 0}><Play className="size-3.5" /> Run audit</Button>}/>
               )}
             </div>
           </>

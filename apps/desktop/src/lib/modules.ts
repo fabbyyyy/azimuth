@@ -5,7 +5,6 @@ import {
   FileChartColumn,
   FileInput,
   Map,
-  Settings,
   ShieldCheck,
   SquareTerminal,
   Table2,
@@ -21,14 +20,13 @@ export type ModuleId =
   | "baseline"
   | "telecomlib"
   | "gis"
-  | "utilities"
-  | "settings";
+  | "utilities";
 
 export interface ModuleDef {
   id: ModuleId;
   label: string;
   icon: LucideIcon;
-  group: "Data" | "Analysis" | "Reference" | "App";
+  group: "Data" | "Analysis" | "Reference";
   description: string;
 }
 
@@ -38,70 +36,63 @@ export const MODULES: ModuleDef[] = [
     label: "Parse & Import",
     icon: FileInput,
     group: "Data",
-    description: "Stream vendor CM/PM dumps from files, folders and archives into CSV, Parquet, Excel or DuckDB.",
+    description: "Vendor CM/PM dumps to CSV, Parquet, Excel or DuckDB",
   },
   {
     id: "explorer",
     label: "Data Explorer",
     icon: Table2,
     group: "Data",
-    description: "Browse imported MOs with row counts and virtualized tables built for millions of rows.",
+    description: "Imported MOs and tables",
   },
   {
     id: "sql",
     label: "SQL Studio",
     icon: SquareTerminal,
     group: "Data",
-    description: "Query the embedded DuckDB database with autocomplete, history and multiple tabs.",
+    description: "DuckDB query editor",
   },
   {
     id: "reports",
     label: "Reports",
     icon: FileChartColumn,
     group: "Analysis",
-    description: "Organize tabular reports, charts and dashboards by category.",
+    description: "Reports, charts and dashboards",
   },
   {
     id: "scripts",
     label: "Script Studio",
     icon: CodeXml,
     group: "Analysis",
-    description: "Run local Python scripts against the project database for custom analysis.",
+    description: "Python scripts against the project database",
   },
   {
     id: "baseline",
     label: "Baseline Audit",
     icon: ShieldCheck,
     group: "Analysis",
-    description: "Validate live parameters against baselines or diff two snapshots.",
+    description: "Parameter audit and snapshot diff",
   },
   {
     id: "telecomlib",
     label: "TelecomLib",
     icon: BookOpen,
     group: "Reference",
-    description: "Searchable catalog of vendor MOs and parameters.",
+    description: "Vendor MO and parameter catalog",
   },
   {
     id: "gis",
     label: "GIS Map",
     icon: Map,
     group: "Reference",
-    description: "GPU-accelerated map of sites and sectors by azimuth, beamwidth and band.",
+    description: "Sites and sectors by azimuth, beamwidth and band",
   },
   {
     id: "utilities",
     label: "Utilities",
     icon: Wrench,
     group: "Reference",
-    description: "KML/KMZ generator, CSV to Excel combiner and radio helpers.",
-  },
-  {
-    id: "settings",
-    label: "Settings",
-    icon: Settings,
-    group: "App",
-    description: "Application info, output presets and preferences.",
+    description: "KML/KMZ, CSV to Excel, radio helpers",
   },
 ];
 

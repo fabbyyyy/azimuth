@@ -728,7 +728,7 @@ function Gis() {
               <MapIcon className="mx-auto size-6 text-accent" />
               <div className="mt-2 text-[13.5px] font-medium">Load sectors to draw the network</div>
               <p className="mt-1 text-[12.5px] text-pretty text-muted">
-                Pick a CSV, Excel sheet or DuckDB query with site coordinates and azimuths. Wedges are built from azimuth, beamwidth and radius.
+                Needs site coordinates and azimuths.
               </p>
               {app.project && layers.length > 0 && (
                 <Button size="sm" className="mt-3" onClick={() => setPanel("layers")}>

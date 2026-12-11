@@ -14,6 +14,8 @@ export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const el = ref.current;
+      // Floating listboxes are portaled to <body>; treat them as inside.
+      if (e.target instanceof Element && e.target.closest("[data-select-popover]")) return;
       if (el && e.target instanceof Node && !el.contains(e.target)) cbRef.current();
     };
     const onKeyDown = (e: KeyboardEvent) => {

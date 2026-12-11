@@ -340,7 +340,7 @@ export function ScriptStudioView() {
               value={timeout}
               step={1}
               onChange={(e) => setTimeoutSecs(toInt(e.target.value))}
-              className="h-7 w-[72px] text-right tabular-nums"
+              className="h-7 w-24 text-right tabular-nums"
             />
             <span className="text-faint">s</span>
           </label>

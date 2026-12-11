@@ -237,9 +237,7 @@ function Reports() {
           />
         ) : (
           <div className="flex flex-1 items-center justify-center">
-            <EmptyState icon={FileChartColumn} title="No report selected" action={<Button variant="primary" onClick={() => setEditor({ report: null })}><Plus className="size-3.5" /> New report</Button>}>
-              Reports are saved SQL queries rendered as tables, ECharts visualizations or multi-widget dashboards.
-            </EmptyState>
+            <EmptyState icon={FileChartColumn} title="No report selected" action={<Button variant="primary" onClick={() => setEditor({ report: null })}><Plus className="size-3.5" /> New report</Button>}/>
           </div>
         )}
       </div>
@@ -670,7 +668,7 @@ function ReportEditor({
         {type !== "composite" && (
           <div className="mt-4 flex flex-col gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-[11.5px] font-medium text-muted">SQL query</span>
+              <SectionLabel>SQL query</SectionLabel>
               <Button size="sm" className="ml-auto" onClick={() => void runPreview()} disabled={action.isBusy("preview")}>
                 {action.isBusy("preview") ? <Spinner /> : <Play className="size-3.5" />} Preview
               </Button>
@@ -696,9 +694,15 @@ function ReportEditor({
 
         {type !== "composite" && preview && (
           <div className="mt-4 flex flex-col gap-2">
-            <span className="text-[11.5px] font-medium text-muted">
-              Preview · {formatNumber(preview.row_count)} rows{preview.truncated ? " (first 500)" : ""}
-            </span>
+            <SectionLabel
+              aside={
+                <span className="text-[11.5px] text-faint tabular-nums">
+                  {formatNumber(preview.row_count)} rows{preview.truncated ? " (first 500)" : ""}
+                </span>
+              }
+            >
+              Preview
+            </SectionLabel>
             {type === "chart" && chart.x_column && chart.y_columns.length > 0 ? (
               <div className="h-[300px] rounded-md border border-line p-2">
                 <EChart result={preview} chart={chart} isDark={app.isDark} />
@@ -801,7 +805,7 @@ function ChartFields({ chart, onChange, columns }: { chart: ChartConfig; onChang
           {colInput(chart.series_column ?? "", (v) => set({ series_column: v || null }), "Series column", true)}
         </Field>
       </div>
-      {!columns.length && <span className="text-[11.5px] text-faint">Tip: click Preview to pick columns from the query result.</span>}
+      {!columns.length && <span className="text-[11.5px] text-faint">Run Preview to list the result columns.</span>}
     </div>
   );
 }
@@ -880,7 +884,7 @@ function WidgetsEditor({ widgets, onChange }: { widgets: DashboardWidget[]; onCh
   return (
     <div className="mt-4 flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <span className="text-[11.5px] font-medium text-muted">Widgets ({widgets.length})</span>
+        <SectionLabel aside={<span className="text-[11.5px] text-faint tabular-nums">{widgets.length}</span>}>Widgets</SectionLabel>
         <div className="ml-auto flex gap-1.5">
           <Button size="sm" onClick={() => add("kpi")}>
             <Gauge className="size-3.5" /> KPI

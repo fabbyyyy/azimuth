@@ -7,6 +7,7 @@ import {
   Moon,
   PanelBottom,
   PanelLeft,
+  Settings,
   SquareTerminal,
   Sun,
   X,
@@ -15,6 +16,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CommandPalette, type PaletteCommand } from "@/components/CommandPalette";
 import { JobsDrawer } from "@/components/JobsDrawer";
 import { ProjectModal } from "@/components/ProjectModal";
+import { SettingsModal } from "@/components/SettingsModal";
 import { Sidebar } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
 import { useHotkey } from "@/hooks/useHotkey";
@@ -29,7 +31,6 @@ import type { AppInfo } from "@/lib/types";
 import { modKey, shortPath } from "@/lib/utils";
 import { Spinner } from "@/components/ui/controls";
 import { ParseView } from "@/modules/ParseView";
-import { SettingsView } from "@/modules/SettingsView";
 
 // Heavy modules (CodeMirror, ECharts, MapLibre + deck.gl) load on demand.
 const ExplorerView = lazy(() => import("@/modules/ExplorerView").then((m) => ({ default: m.ExplorerView })));
@@ -52,6 +53,7 @@ export default function App() {
   const [jobsOpen, setJobsOpen] = usePersistentState("azimuth.jobsOpen", false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [navSeq, setNavSeq] = useState(0);
   const intentRef = useRef<NavIntent | null>(null);
@@ -115,6 +117,7 @@ export default function App() {
   useHotkey("mod+j", () => setJobsOpen((o) => !o));
   useHotkey("mod+b", () => setSidebarCollapsed((c) => !c));
   useHotkey("mod+o", () => setProjectsOpen(true));
+  useHotkey("mod+,", () => setSettingsOpen((o) => !o));
   useEffect(() => {
     // mod+1..9 jumps to the nth module.
     const onKey = (e: KeyboardEvent) => {
@@ -224,6 +227,15 @@ export default function App() {
         run: () => setSidebarCollapsed((c) => !c),
       },
       {
+        id: "settings",
+        label: "Settings",
+        group: "View",
+        icon: Settings,
+        shortcut: `${modKey},`,
+        keywords: "preferences theme presets formats about appearance",
+        run: () => setSettingsOpen(true),
+      },
+      {
         id: "self-test",
         label: "Run engine self-test",
         group: "Diagnostics",
@@ -256,6 +268,8 @@ export default function App() {
             collapsed={sidebarCollapsed}
             onSelect={setModuleId}
             onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+            onOpenSettings={() => setSettingsOpen(true)}
+            settingsOpen={settingsOpen}
           />
           <main className="flex min-w-0 flex-1 flex-col bg-app">
             <div className="min-h-0 flex-1 overflow-hidden" key={viewKey}>
@@ -266,7 +280,7 @@ export default function App() {
                   </div>
                 }
               >
-                <ModuleView id={module.id} appInfo={appInfo} theme={theme} onRunSelfTest={runSelfTest} />
+                <ModuleView id={module.id} />
               </Suspense>
             </div>
             <JobsDrawer open={jobsOpen} onToggle={() => setJobsOpen((o) => !o)} controller={jobs} />
@@ -275,23 +289,21 @@ export default function App() {
 
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
         <ProjectModal open={projectsOpen} onClose={() => setProjectsOpen(false)} project={project} />
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          appInfo={appInfo}
+          theme={theme.preference}
+          onThemeChange={theme.setPreference}
+          onRunSelfTest={runSelfTest}
+        />
         <ToastStack toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       </div>
     </AppContext.Provider>
   );
 }
 
-function ModuleView({
-  id,
-  appInfo,
-  theme,
-  onRunSelfTest,
-}: {
-  id: ModuleId;
-  appInfo: AppInfo | null;
-  theme: ReturnType<typeof useTheme>;
-  onRunSelfTest: () => void;
-}) {
+function ModuleView({ id }: { id: ModuleId }) {
   switch (id) {
     case "parse":
       return <ParseView />;
@@ -311,11 +323,5 @@ function ModuleView({
       return <GisView />;
     case "utilities":
       return <UtilitiesView />;
-    case "settings":
-      return (
-        <div className="h-full overflow-y-auto">
-          <SettingsView appInfo={appInfo} theme={theme.preference} onThemeChange={theme.setPreference} onRunSelfTest={onRunSelfTest} />
-        </div>
-      );
   }
 }

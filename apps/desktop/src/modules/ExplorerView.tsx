@@ -26,6 +26,7 @@ import {
   Input,
   Menu,
   Popover,
+  SectionLabel,
   Select,
   Spinner,
   Splitter,
@@ -180,9 +181,7 @@ function Explorer() {
                   Go to Parse &amp; Import
                 </Button>
               }
-            >
-              Choose a table on the left to browse it with sorting, filters and exports.
-            </EmptyState>
+            />
           </div>
         )}
       </div>
@@ -296,7 +295,7 @@ function TablePane({ table, summary }: { table: string; summary: TableSummary | 
             <ChevronDown aria-hidden className="size-3 text-faint" />
           </Button>
           <Popover open={showSchema} id={schemaId} role="dialog" className="max-h-[380px] w-[340px] overflow-y-auto">
-            <div className="px-2 pt-1 pb-1.5 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">Schema</div>
+            <SectionLabel className="px-2 pt-1 pb-1.5">Schema</SectionLabel>
             {schema.map((c) => (
               <div key={c.name} className="flex h-7 items-center gap-2 rounded-[var(--radius-chip)] px-2 text-[12px] hover:bg-hover">
                 <span className="w-6 shrink-0 text-right text-[10.5px] text-faint tabular-nums">{c.ordinal}</span>

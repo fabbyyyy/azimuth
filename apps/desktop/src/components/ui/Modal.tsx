@@ -12,7 +12,18 @@ interface Props {
   describedBy?: string;
   /** Animate enter/exit. Disable for surfaces that must feel instant (palettes). */
   animated?: boolean;
+  /** Preset panel width; `className` can still override it. */
+  size?: ModalSize;
 }
+
+export type ModalSize = "sm" | "md" | "lg" | "xl";
+
+const SIZE_CLASS: Record<ModalSize, string> = {
+  sm: "max-w-[440px]",
+  md: "max-w-[560px]",
+  lg: "max-w-[680px]",
+  xl: "max-w-3xl",
+};
 
 type Phase = "opening" | "open" | "closing" | "closed";
 
@@ -36,6 +47,7 @@ export function Modal({
   labelledBy,
   describedBy,
   animated = true,
+  size,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -74,6 +86,9 @@ export function Modal({
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        // An open listbox inside the dialog consumes Escape first.
+        const t = e.target instanceof Element ? e.target : null;
+        if (t?.closest('[aria-haspopup="listbox"][aria-expanded="true"], [data-select-popover]')) return;
         e.stopPropagation();
         onCloseRef.current();
         return;
@@ -133,7 +148,7 @@ export function Modal({
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         tabIndex={-1}
-        className={cn("modal-panel outline-none", className)}
+        className={cn("modal-panel outline-none", size && SIZE_CLASS[size], className)}
       >
         {children}
       </div>

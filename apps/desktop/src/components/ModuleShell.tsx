@@ -20,23 +20,10 @@ export function ModuleHeader({
     <div
       className={cn(
         "flex shrink-0 items-center gap-3 border-b border-line-subtle px-6",
-        compact ? "min-h-12 py-2" : "pt-5 pb-4",
+        compact ? "min-h-12 py-2" : "min-h-14 py-3",
       )}
     >
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-center rounded-[var(--radius-panel)] border border-line bg-surface text-accent shadow-control",
-          compact ? "size-7" : "size-8",
-        )}
-      >
-        <module.icon aria-hidden className={compact ? "size-3.5" : "size-4"} />
-      </div>
-      <div className={cn("min-w-0 flex-1", compact && "flex items-baseline gap-2.5")}>
-        <h1 className={cn("shrink-0 font-semibold tracking-tight", compact ? "text-[14px]" : "text-[15px]")}>
-          {module.label}
-        </h1>
-        <p className="truncate text-[12px] text-muted">{module.description}</p>
-      </div>
+      <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.011em] text-fg">{module.label}</h1>
       {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
     </div>
   );
@@ -60,8 +47,7 @@ export function NoProjectState({ what = "this module" }: { what?: string }) {
         </>
       }
     >
-      Azimuth stores imported data, reports and rules for {what} in a single local DuckDB project file. Create one or
-      open an existing <code className="font-mono">.duckdb</code> project to get started.
+      Create or open a <code className="font-mono">.duckdb</code> project to use {what}.
     </EmptyState>
   );
 }

@@ -49,6 +49,7 @@ import {
   Tabs,
   type RadioCardOption,
 } from "@/components/ui/controls";
+import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAction } from "@/hooks/useAction";
 import { useDismiss } from "@/hooks/useDismiss";
@@ -105,16 +106,16 @@ const VENDOR_OPTIONS: { value: VendorFormat; label: string }[] = [
 ];
 
 const FILE_FORMATS: RadioCardOption<OutputFormat>[] = [
-  { value: "csv", label: "CSV", description: "One delimited file per MO", icon: FileText },
-  { value: "tsv", label: "TSV", description: "Tab-separated, one file per MO", icon: FileText },
-  { value: "parquet", label: "Parquet", description: "Columnar files for analytics", icon: Columns3 },
-  { value: "xlsx", label: "Excel", description: "One workbook, a sheet per MO", icon: Sheet },
+  { value: "csv", label: "CSV", icon: FileText },
+  { value: "tsv", label: "TSV", icon: FileText },
+  { value: "parquet", label: "Parquet", icon: Columns3 },
+  { value: "xlsx", label: "Excel", icon: Sheet },
 ];
 
 const DB_FORMATS: RadioCardOption<OutputFormat>[] = [
-  { value: "duck_db", label: "DuckDB", description: "Tables only", icon: Database },
-  { value: "csv_and_duck_db", label: "CSV + DuckDB", description: "Files and tables", icon: Database },
-  { value: "parquet_and_duck_db", label: "Parquet + DuckDB", description: "Files and tables", icon: Database },
+  { value: "duck_db", label: "DuckDB", icon: Database },
+  { value: "csv_and_duck_db", label: "CSV + DuckDB", icon: Database },
+  { value: "parquet_and_duck_db", label: "Parquet + DuckDB", icon: Database },
 ];
 
 const FORMAT_LABEL = Object.fromEntries([...FILE_FORMATS, ...DB_FORMATS].map((f) => [f.value, f.label])) as Record<
@@ -270,7 +271,6 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
   const [saved, setSaved] = useState<SavedOutputPreset[]>([]);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = usePersistentState("azimuth.parse.advanced", false);
-  const [presetName, setPresetName] = useState("");
   const [savingPreset, setSavingPreset] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lastJob, setLastJob] = useState<{ id: string; status?: string; summary?: ParseSummary; error?: string | null } | null>(null);
@@ -423,20 +423,11 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
     setActivePreset(id);
   };
 
-  const savePreset = async () => {
-    if (!presetName.trim()) return;
-    if (presetCharProblem) {
-      action.setError(presetCharProblem);
-      return;
-    }
-    const ok = await action.run("preset", () => api.saveOutputPreset(presetName.trim(), normalizeOutputConfig(cfg), null));
-    if (ok) {
-      app.notify(`Preset "${ok.name}" saved`);
-      setPresetName("");
-      setSavingPreset(false);
-      setActivePreset(ok.id);
-      void loadPresets();
-    }
+  const onPresetSaved = (preset: SavedOutputPreset) => {
+    app.notify(`Preset "${preset.name}" saved`, "success");
+    setSavingPreset(false);
+    setActivePreset(preset.id);
+    void loadPresets();
   };
 
   const deletePreset = async (id: string) => {
@@ -677,48 +668,19 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
             title="Output customization"
             icon={Sparkles}
             aside={
-              savingPreset ? (
-                <form
-                  className="flex items-center gap-1.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void savePreset();
-                  }}
-                >
-                  <Input
-                    autoFocus
-                    value={presetName}
-                    onChange={(e) => setPresetName(e.target.value)}
-                    onKeyDown={(e) => e.key === "Escape" && setSavingPreset(false)}
-                    placeholder="Preset name"
-                    aria-label="Preset name"
-                    className="h-7 w-40"
-                  />
-                  <Button
-                    size="sm"
-                    type="submit"
-                    variant="primary"
-                    disabled={!presetName.trim() || !!presetCharProblem || action.isBusy("preset")}
-                    title={presetCharProblem ?? undefined}
-                  >
-                    Save
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setSavingPreset(false)}>
-                    Cancel
-                  </Button>
-                </form>
-              ) : (
-                <Button size="sm" onClick={() => setSavingPreset(true)} disabled={!inTauri()}>
-                  <Save className="size-3.5" /> Save as preset
-                </Button>
-              )
+              <Button size="sm" onClick={() => setSavingPreset(true)} disabled={!inTauri()} aria-haspopup="dialog">
+                <Save className="size-3.5" /> Save as preset
+              </Button>
             }
           >
-            {savingPreset && presetCharProblem && (
-              <Banner tone="warn" className="mx-4 mt-3">
-                {presetCharProblem}
-              </Banner>
-            )}
+            <SavePresetModal
+              open={savingPreset}
+              onClose={() => setSavingPreset(false)}
+              config={cfg}
+              problem={presetCharProblem}
+              existingNames={saved.map((p) => p.name)}
+              onSaved={onPresetSaved}
+            />
 
             <div className="flex flex-col divide-y divide-line-subtle">
               {/* 1 · Presets */}
@@ -763,7 +725,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                     value={cfg.format}
                     onChange={(v) => patch({ format: v })}
                     options={FILE_FORMATS}
-                    columns={2}
+                    className="grid-cols-[repeat(auto-fit,minmax(104px,1fr))]"
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -773,7 +735,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                     value={cfg.format}
                     onChange={(v) => patch({ format: v })}
                     options={DB_FORMATS}
-                    className="grid-cols-[repeat(auto-fit,minmax(150px,1fr))]"
+                    className="grid-cols-[repeat(auto-fit,minmax(136px,1fr))]"
                   />
                 </div>
                 {writesFiles && (
@@ -940,7 +902,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                         <Field label="File suffix">
                           <Input mono value={cfg.file_suffix} onChange={(e) => patch({ file_suffix: e.target.value })} placeholder="e.g. _20261201" />
                         </Field>
-                        <Field label="Null value" hint="Text written for missing values">
+                        <Field label="Null value">
                           <Input mono value={cfg.null_value} onChange={(e) => patch({ null_value: e.target.value })} placeholder="(empty)" />
                         </Field>
                         <Field label="List separator" hint="Joins multi-valued attributes">
@@ -957,8 +919,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                           className="px-3 py-2.5"
                           checked={cfg.overwrite}
                           onChange={(v) => patch({ overwrite: v })}
-                          label="Overwrite existing"
-                          hint="Replace files / tables with the same name"
+                          label="Overwrite existing files / tables"
                         />
                         <Switch
                           layout="row"
@@ -1006,7 +967,7 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                             placeholder="none"
                           />
                         </Field>
-                        <Field label="Max rows per MO" hint="Quick sampling cap (empty = no limit)">
+                        <Field label="Max rows per MO" hint="Sampling cap">
                           <Input
                             type="number"
                             min={1}
@@ -1083,6 +1044,131 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+const ORDER_LABEL: Record<ColumnOrder, string> = {
+  discovered: "As found",
+  alphabetical: "A–Z",
+  alphabetical_keys_first: "Keys first",
+};
+
+const delimName = (d: string) => (d === "\t" ? "Tab" : d === " " ? "Space" : d);
+
+/** Name + optional description for the current output settings. */
+function SavePresetModal({
+  open,
+  onClose,
+  config,
+  problem,
+  existingNames,
+  onSaved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  config: OutputConfig;
+  problem: string | null;
+  existingNames: string[];
+  onSaved: (preset: SavedOutputPreset) => void;
+}) {
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const titleId = useId();
+
+  // Fresh form each time the dialog opens.
+  useEffect(() => {
+    if (!open) return;
+    setName("");
+    setDescription("");
+    setError(null);
+    setBusy(false);
+  }, [open]);
+
+  const trimmed = name.trim();
+  const duplicate = existingNames.some((n) => n.toLowerCase() === trimmed.toLowerCase());
+  const canSave = !!trimmed && !problem && !busy;
+
+  const delimited = outputIsDelimited(config.format);
+  const summary: [string, string][] = [
+    ["Format", FORMAT_LABEL[config.format] ?? config.format],
+    ...(delimited
+      ? ([
+          ["Delimiter", delimName(config.format === "tsv" ? "\t" : config.delimiter)],
+          ["Quoting", config.quoting.replace(/_/g, "-")],
+        ] as [string, string][])
+      : []),
+    ["Order", ORDER_LABEL[config.column_order] ?? config.column_order],
+    ["Casing", config.column_casing === "lowercase" ? "lower" : config.column_casing],
+  ];
+
+  const submit = async () => {
+    if (!canSave) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.saveOutputPreset(trimmed, normalizeOutputConfig(config), description.trim() || null);
+      onSaved(saved);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} size="sm" labelledBy={titleId}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="flex items-center justify-between border-b border-line-subtle px-5 py-3">
+          <h2 id={titleId} className="text-[14px] font-semibold tracking-[-0.011em]">
+            Save as preset
+          </h2>
+          <IconButton label="Close" onClick={onClose} className="-mr-1.5">
+            <X className="size-4" />
+          </IconButton>
+        </div>
+        <div className="flex flex-col gap-3.5 px-5 py-4">
+          <Field label="Name" hint={duplicate ? `Replaces the existing preset “${trimmed}”.` : undefined}>
+            <Input
+              autoFocus
+              data-autofocus
+              aria-required="true"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Ericsson CM → CSV"
+              aria-label="Preset name"
+            />
+          </Field>
+          <Field label="Description">
+            <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" />
+          </Field>
+          <dl className="flex flex-wrap gap-x-4 gap-y-1.5 rounded-[var(--radius-control)] border border-line-subtle bg-subtle px-3 py-2 text-[11.5px]">
+            {summary.map(([k, v]) => (
+              <div key={k} className="flex items-baseline gap-1.5">
+                <dt className="text-faint">{k}</dt>
+                <dd className="font-medium text-fg">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          {problem && <Banner tone="warn">{problem}</Banner>}
+          {error && <Banner onClose={() => setError(null)}>{error}</Banner>}
+        </div>
+        <div className="flex items-center justify-end gap-2 border-t border-line-subtle px-5 py-3">
+          <Button size="md" variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="md" type="submit" variant="primary" disabled={!canSave}>
+            {busy ? <Spinner /> : <Save className="size-3.5" />} Save preset
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -1789,7 +1875,7 @@ function DatasetsTab({ onCount }: { onCount: (n: number) => void }) {
       {rows && filtered.length === 0 && (
         <div className="rounded-[var(--radius-panel)] border border-line bg-surface">
           <EmptyState icon={Layers} title={rows.length === 0 ? "No datasets yet" : "No matches"}>
-            {rows.length === 0 ? "Parse a dump with DuckDB output or import a CSV/Parquet file to populate the project." : "Try a different search."}
+            {rows.length === 0 ? "Parse with DuckDB output or import a CSV/Parquet file." : "Try a different search."}
           </EmptyState>
         </div>
       )}

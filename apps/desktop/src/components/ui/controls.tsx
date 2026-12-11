@@ -1,5 +1,4 @@
 import {
-  ChevronsUpDown,
   CircleCheck,
   FileUp,
   FolderOpen,
@@ -22,7 +21,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
 import { usePersistentState } from "@/hooks/usePersistentState";
@@ -30,6 +28,7 @@ import { cn, splitList } from "@/lib/utils";
 import { Button, type ButtonSize } from "./Button";
 
 export { Menu, Popover, type MenuEntry, type MenuTriggerProps } from "./Popover";
+export { Select, type SelectOption, type SelectProps } from "./Select";
 
 // ---- Text inputs -------------------------------------------------------------
 
@@ -62,42 +61,6 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
       className={cn("field min-h-[72px] px-2.5 py-2 leading-[1.5]", mono && "font-mono text-[12px]", className)}
       {...props}
     />
-  );
-});
-
-/** Utilities that size/position the control in its parent go on the wrapper. */
-const LAYOUT_CLASS = /^!?-?(?:m[trblxyse]?-|w-|min-w-|max-w-|flex-|basis-|grow|shrink|self-|justify-self-|place-self-|col-|row-|order-)/;
-
-function splitLayoutClasses(className?: string): [outer: string, inner: string] {
-  if (!className) return ["", ""];
-  const outer: string[] = [];
-  const inner: string[] = [];
-  for (const c of className.split(/\s+/).filter(Boolean)) {
-    const base = c.slice(c.lastIndexOf(":") + 1);
-    (LAYOUT_CLASS.test(base) ? outer : inner).push(c);
-  }
-  return [outer.join(" "), inner.join(" ")];
-}
-
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
-  { className, children, ...props },
-  ref,
-) {
-  if (props.multiple) {
-    return (
-      <select ref={ref} className={cn("field min-w-0 px-1 py-1", className)} {...props}>
-        {children}
-      </select>
-    );
-  }
-  const [outer, inner] = splitLayoutClasses(className);
-  return (
-    <span className={cn("select-wrap", outer)}>
-      <select ref={ref} className={cn("field h-8 min-w-0 pl-2.5", inner)} {...props}>
-        {children}
-      </select>
-      <ChevronsUpDown aria-hidden />
-    </span>
   );
 });
 
@@ -956,7 +919,7 @@ export function Panel({
       {(title || aside) && (
         <div className="flex min-h-10 items-center gap-2 border-b border-line-subtle px-4 py-2">
           {Icon && <Icon className="size-3.5 shrink-0 text-accent" />}
-          {title && <h2 className="truncate text-[12.5px] font-medium">{title}</h2>}
+          {title && <h2 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-fg">{title}</h2>}
           <div className="ml-auto flex items-center gap-2">{aside}</div>
         </div>
       )}
@@ -977,12 +940,12 @@ export function Toolbar({ children, className }: { children: ReactNode; classNam
   );
 }
 
-/** Small uppercase caption separating groups of content. */
+/** Sentence-case heading separating groups of content. */
 export function SectionLabel({ children, className, aside }: { children: ReactNode; className?: string; aside?: ReactNode }) {
   return (
-    <div className={cn("flex items-center gap-2 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase", className)}>
+    <div className={cn("flex min-w-0 items-center gap-2 text-[13px] leading-5 font-semibold tracking-[-0.01em] text-fg", className)}>
       <span className="truncate">{children}</span>
-      {aside && <span className="ml-auto normal-case tracking-normal">{aside}</span>}
+      {aside && <span className="ml-auto flex items-center gap-2 font-normal tracking-normal">{aside}</span>}
     </div>
   );
 }
