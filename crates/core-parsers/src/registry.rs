@@ -12,7 +12,9 @@ use crate::formats::{
 use crate::parser::{ParseCancelToken, ParseRequest, ProgressSink, TelecomParser};
 use crate::report::{InspectReport, ParsePhase, ParseProgress, ParseSummary};
 use crate::sink::RowSink;
-use crate::sources::{expand_inputs, InputSource, SourceOptions, SourceSet, SNIFF_BYTES};
+use crate::sources::{
+    expand_inputs, expand_inputs_cancellable, InputSource, SourceOptions, SourceSet, SNIFF_BYTES,
+};
 use crate::vendor::VendorFormat;
 
 static BULKCM: EricssonBulkCmParser = EricssonBulkCmParser;
@@ -123,6 +125,15 @@ impl ParserRegistry {
         expand_inputs(inputs, &self.options)
     }
 
+    /// [`ParserRegistry::expand`] that aborts promptly when `cancel` is set.
+    pub fn expand_cancellable(
+        &self,
+        inputs: &[PathBuf],
+        cancel: &ParseCancelToken,
+    ) -> Result<SourceSet, ParserError> {
+        expand_inputs_cancellable(inputs, &self.options, Some(cancel))
+    }
+
     /// Detect the format of one source (sniffing inside archives).
     pub fn detect_source(&self, source: &InputSource) -> Option<VendorFormat> {
         let head = source.read_head(SNIFF_BYTES).ok()?;
@@ -173,8 +184,9 @@ impl ParserRegistry {
         &self,
         inputs: &[PathBuf],
         vendor: VendorFormat,
+        cancel: &ParseCancelToken,
     ) -> Result<(&'static dyn FormatScanner, Selection), ParserError> {
-        let set = self.expand(inputs)?;
+        let set = self.expand_cancellable(inputs, cancel)?;
         if vendor != VendorFormat::Auto {
             let scanner = self.scanner(vendor)?;
             return Ok((scanner, driver::select_sources(scanner, set, false)));
@@ -227,7 +239,7 @@ impl ParserRegistry {
         vendor: VendorFormat,
         cancel: &ParseCancelToken,
     ) -> Result<InspectReport, ParserError> {
-        let (scanner, selection) = self.resolve(inputs, vendor)?;
+        let (scanner, selection) = self.resolve(inputs, vendor, cancel)?;
         driver::run_inspect(scanner, selection.sources, selection.warnings, cancel)
     }
 
@@ -256,7 +268,7 @@ impl ParserRegistry {
             message: Some("Expanding inputs and detecting formats".into()),
             ..Default::default()
         });
-        let (scanner, selection) = self.resolve(&request.inputs, request.vendor)?;
+        let (scanner, selection) = self.resolve(&request.inputs, request.vendor, cancel)?;
         driver::run_with_sink(scanner, selection, &request.output, sink, progress, cancel)
     }
 }

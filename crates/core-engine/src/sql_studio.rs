@@ -679,14 +679,17 @@ pub(crate) fn export_sql_on(
     ensure_parent_dir(output_path)?;
     match format {
         SqlExportFormat::Csv | SqlExportFormat::Parquet | SqlExportFormat::Json => {
-            let rows = query_count(conn, &format!("SELECT count(*) FROM ({inner}) AS _q"), [])?;
+            // Newlines around `inner`: a trailing `-- comment` must not
+            // swallow the closing parenthesis.
+            let wrapped = format!("(\n{inner}\n)");
+            let rows = query_count(conn, &format!("SELECT count(*) FROM {wrapped} AS _q"), [])?;
             let opts = match format {
                 SqlExportFormat::Csv => "FORMAT CSV, HEADER true",
                 SqlExportFormat::Parquet => "FORMAT PARQUET, COMPRESSION ZSTD",
                 _ => "FORMAT JSON, ARRAY true",
             };
             conn.execute_batch(&format!(
-                "COPY ({inner}) TO {} ({opts})",
+                "COPY {wrapped} TO {} ({opts})",
                 quote_path(output_path)
             ))?;
             Ok(ExportSummary::new(
@@ -758,6 +761,29 @@ pub(crate) fn csv_file_writer(path: &Path) -> EngineResult<csv::Writer<BufWriter
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_handles_trailing_line_comment() {
+        let conn = Connection::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for (fmt, name) in [
+            (SqlExportFormat::Csv, "q.csv"),
+            (SqlExportFormat::Json, "q.json"),
+            (SqlExportFormat::Parquet, "q.parquet"),
+        ] {
+            let out = dir.path().join(name);
+            let sum = export_sql_on(
+                &conn,
+                "SELECT 1 AS x UNION ALL SELECT 2 -- trailing comment",
+                &out,
+                fmt,
+                "Query",
+            )
+            .unwrap();
+            assert_eq!(sum.rows_written, 2, "{name}");
+            assert!(out.is_file());
+        }
+    }
 
     #[test]
     fn kinds() {

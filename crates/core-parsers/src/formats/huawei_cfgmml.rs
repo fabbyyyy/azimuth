@@ -87,13 +87,7 @@ impl MmlState {
     fn feed_line(&mut self, raw: &str, ctx: &mut ScanCtx<'_>) -> Result<(), ParserError> {
         let line = raw.trim_end_matches(['\r', '\n']);
         let trimmed = line.trim();
-        if self.stmt.is_empty() && !self.in_quotes {
-            if self.in_block_comment {
-                if trimmed.contains("*/") {
-                    self.in_block_comment = false;
-                }
-                return Ok(());
-            }
+        if self.stmt.is_empty() && !self.in_quotes && !self.in_block_comment {
             if trimmed.is_empty() {
                 return Ok(());
             }
@@ -101,22 +95,32 @@ impl MmlState {
                 self.header_comment(c, ctx);
                 return Ok(());
             }
-            if trimmed.starts_with("/*") {
-                if !trimmed.contains("*/") {
-                    self.in_block_comment = true;
-                }
-                return Ok(());
-            }
             if trimmed.starts_with('#') || trimmed.starts_with("+++") || trimmed.starts_with("---")
             {
                 return Ok(());
             }
         }
-        for c in line.chars() {
+        // Comments (`//` to end of line, `/* ... */` possibly spanning lines)
+        // are recognised anywhere outside quotes, so trailing comments after
+        // `;` — even ones containing `"` — never leak into the next statement.
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if self.in_block_comment {
+                if c == '*' && chars.peek() == Some(&'/') {
+                    chars.next();
+                    self.in_block_comment = false;
+                }
+                continue;
+            }
             match c {
                 '"' => {
                     self.in_quotes = !self.in_quotes;
                     self.stmt.push(c);
+                }
+                '/' if !self.in_quotes && chars.peek() == Some(&'/') => break,
+                '/' if !self.in_quotes && chars.peek() == Some(&'*') => {
+                    chars.next();
+                    self.in_block_comment = true;
                 }
                 ';' if !self.in_quotes => {
                     let stmt = std::mem::take(&mut self.stmt);
@@ -125,8 +129,10 @@ impl MmlState {
                 _ => self.stmt.push(c),
             }
         }
-        if !self.stmt.is_empty() {
+        if !self.stmt.trim().is_empty() {
             self.stmt.push(' ');
+        } else {
+            self.stmt.clear();
         }
         Ok(())
     }

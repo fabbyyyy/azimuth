@@ -169,6 +169,7 @@ pub async fn list_snapshots(state: State<'_, AppState>) -> CommandResult<Vec<Sna
 pub async fn inspect_file_headers(
     path: PathBuf,
     delimiter: Option<char>,
+    sheet: Option<String>,
 ) -> CommandResult<FileHeaderPreview> {
-    blocking(move || sql_util::inspect_file_headers(&path, delimiter)).await
+    blocking(move || sql_util::inspect_file_headers(&path, delimiter, sheet.as_deref())).await
 }

@@ -235,7 +235,7 @@ fn appender_batch_and_parquet_roundtrip() {
 fn file_header_inspection() {
     let (dir, _ws) = project();
     let tsv = write(dir.path(), "a.tsv", "\u{feff}col a\tcol b\n1\t2\n3\t4\n");
-    let p = inspect_file_headers(&tsv, None).unwrap();
+    let p = inspect_file_headers(&tsv, None, None).unwrap();
     assert_eq!(p.file_kind, TabularFileKind::Delimited);
     assert_eq!(p.columns, vec![s("col a"), s("col b")]);
     assert_eq!(p.delimiter.as_deref(), Some("\t"));
@@ -246,7 +246,7 @@ fn file_header_inspection() {
         body.push_str(&format!("{i};v{i}\n"));
     }
     let csv = write(dir.path(), "b.txt", &body);
-    let p = inspect_file_headers(&csv, None).unwrap();
+    let p = inspect_file_headers(&csv, None, None).unwrap();
     assert_eq!(p.delimiter.as_deref(), Some(";"));
     assert_eq!(p.preview_rows.len(), 5);
 
@@ -259,15 +259,30 @@ fn file_header_inspection() {
     sh.write_string(0, 1, "value").unwrap();
     sh.write_string(1, 0, "a").unwrap();
     sh.write_number(1, 1, 5.0).unwrap();
-    wb.add_worksheet().set_name("Other").unwrap();
+    let other = wb.add_worksheet();
+    other.set_name("Other").unwrap();
+    other.write_string(0, 0, "site").unwrap();
+    other.write_string(0, 1, "band").unwrap();
+    other.write_string(0, 2, "azimuth").unwrap();
+    other.write_string(1, 0, "S1").unwrap();
+    other.write_string(1, 1, "L700").unwrap();
+    other.write_number(1, 2, 120.0).unwrap();
     wb.save(&xlsx).unwrap();
-    let p = inspect_file_headers(&xlsx, None).unwrap();
+    let p = inspect_file_headers(&xlsx, None, None).unwrap();
     assert_eq!(p.file_kind, TabularFileKind::Excel);
     assert_eq!(p.sheet_names, vec![s("Cells"), s("Other")]);
     assert_eq!(p.columns, vec![s("name"), s("value")]);
     assert_eq!(p.preview_rows, vec![vec![s("a"), s("5")]]);
 
-    assert!(inspect_file_headers(&dir.path().join("x.pdf"), None).is_err());
+    // Second sheet selected explicitly.
+    let p = inspect_file_headers(&xlsx, None, Some("Other")).unwrap();
+    assert_eq!(p.sheet.as_deref(), Some("Other"));
+    assert_eq!(p.sheet_names, vec![s("Cells"), s("Other")]);
+    assert_eq!(p.columns, vec![s("site"), s("band"), s("azimuth")]);
+    assert_eq!(p.preview_rows, vec![vec![s("S1"), s("L700"), s("120")]]);
+    assert!(inspect_file_headers(&xlsx, None, Some("Missing")).is_err());
+
+    assert!(inspect_file_headers(&dir.path().join("x.pdf"), None, None).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -389,6 +404,15 @@ fn page_sort_filter_and_search() {
     assert_eq!(
         run(vec![filter("earfcndl", FilterOp::Neq, Some("6200"))], None).filtered_rows,
         2
+    );
+    // Decimal-comma numbers match numeric columns (bound normalised).
+    assert_eq!(
+        run(vec![filter("txPower", FilterOp::Eq, Some("43,0"))], None).filtered_rows,
+        1
+    );
+    assert_eq!(
+        run(vec![filter("txPower", FilterOp::Neq, Some("46,0"))], None).filtered_rows,
+        3
     );
     assert_eq!(
         run(vec![filter("earfcndl", FilterOp::Gt, Some("2000"))], None).filtered_rows,
@@ -535,4 +559,34 @@ fn csv_and_xlsx_exports_respect_filters_and_sort() {
     )
     .unwrap();
     assert_eq!(sum.rows_written, 1);
+    assert!(sum.truncated, "cap of 1 on 2 rows must report truncation");
+    let text = std::fs::read_to_string(dir.path().join("exp/site.csv")).unwrap();
+    assert_eq!(text.lines().count(), 2);
+
+    // Cap equal to the row count is not a truncation.
+    let sum = export_table_to_csv(
+        &ws,
+        TableExportRequest {
+            table_name: "Site".into(),
+            max_rows: Some(2),
+            ..Default::default()
+        },
+        &dir.path().join("exp/site2.csv"),
+    )
+    .unwrap();
+    assert_eq!(sum.rows_written, 2);
+    assert!(!sum.truncated);
+
+    let sum = export_table_to_xlsx(
+        &ws,
+        TableExportRequest {
+            table_name: "Site".into(),
+            max_rows: Some(1),
+            ..Default::default()
+        },
+        &dir.path().join("exp/site.xlsx"),
+    )
+    .unwrap();
+    assert_eq!(sum.rows_written, 1);
+    assert!(sum.truncated);
 }

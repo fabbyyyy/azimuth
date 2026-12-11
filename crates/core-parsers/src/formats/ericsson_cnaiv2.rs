@@ -46,7 +46,7 @@ impl FormatScanner for EricssonCnaiV2Parser {
 
     fn scan(&self, ctx: &mut ScanCtx<'_>) -> Result<(), ParserError> {
         let head = ctx.source.read_head(4096)?;
-        let first = String::from_utf8_lossy(&head);
+        let first = String::from_utf8_lossy(crate::sources::strip_utf8_bom(&head));
         let first = first
             .lines()
             .find(|l| !l.trim().is_empty())
@@ -84,7 +84,12 @@ impl FormatScanner for EricssonCnaiV2Parser {
                     break;
                 }
                 st.line_no += 1;
-                let text = String::from_utf8_lossy(&line);
+                let bytes = if st.line_no == 1 {
+                    crate::sources::strip_utf8_bom(&line)
+                } else {
+                    &line
+                };
+                let text = String::from_utf8_lossy(bytes);
                 st.feed(text.trim_end_matches(['\r', '\n']), ctx)?;
                 ctx.tick()?;
             }

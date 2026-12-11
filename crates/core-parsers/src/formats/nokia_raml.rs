@@ -13,7 +13,8 @@
 //! after the last `:` for namespaced classes) with `MO_CLASS`, `VERSION`,
 //! `DISTNAME`, `MO_ID` and all parameters. Simple lists are joined with
 //! `list_separator`; item lists produce `<list>_<param>` columns whose values
-//! are joined across items.
+//! are joined across items. Nested lists join their names with `_`
+//! (`<outer>_<inner>_<param>`).
 
 use quick_xml::events::BytesStart;
 
@@ -50,7 +51,9 @@ impl_telecom_parser!(NokiaRamlParser);
 #[derive(Debug, Default)]
 struct RamlHandler {
     mo: Option<(String, FieldBuf)>,
-    list: Option<String>,
+    /// Names of the open `<list>` elements, outermost first (unnamed lists
+    /// keep a placeholder so start/end stay balanced).
+    list_stack: Vec<String>,
     p_name: Option<String>,
     in_p: bool,
     text: String,
@@ -85,7 +88,9 @@ impl XmlHandler for RamlHandler {
                 }
                 self.mo = Some((if mo.is_empty() { "UNKNOWN".into() } else { mo }, f));
             }
-            "list" => self.list = attribute(e, "name"),
+            "list" => self
+                .list_stack
+                .push(attribute(e, "name").unwrap_or_default()),
             "p" => {
                 self.p_name = attribute(e, "name");
                 self.in_p = true;
@@ -102,19 +107,29 @@ impl XmlHandler for RamlHandler {
                 self.in_p = false;
                 let value = self.text.trim().to_string();
                 self.text.clear();
-                let key = match (&self.list, self.p_name.take()) {
-                    (Some(l), Some(n)) => format!("{l}_{n}"),
-                    (Some(l), None) => l.clone(),
-                    (None, Some(n)) => n,
-                    (None, None) => return Ok(()),
+                let list = self
+                    .list_stack
+                    .iter()
+                    .filter(|n| !n.is_empty())
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("_");
+                let key = match (list.is_empty(), self.p_name.take()) {
+                    (false, Some(n)) => format!("{list}_{n}"),
+                    (false, None) => list,
+                    (true, Some(n)) => n,
+                    (true, None) => return Ok(()),
                 };
                 let sep = ctx.list_separator().to_string();
                 if let Some((_, f)) = self.mo.as_mut() {
                     f.push_join(key, value, &sep);
                 }
             }
-            "list" => self.list = None,
+            "list" => {
+                self.list_stack.pop();
+            }
             "managedObject" => {
+                self.list_stack.clear();
                 if let Some((mo, f)) = self.mo.take() {
                     ctx.emit(&mo, f.into_vec())?;
                 }

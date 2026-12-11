@@ -33,6 +33,12 @@ pub enum EngineError {
     #[error("the project database is temporarily released for an external process")]
     ConnectionSuspended,
 
+    #[error(
+        "the project database is in use by {0} background parse/import job(s); \
+         wait for them to finish or cancel them first"
+    )]
+    ProjectBusy(usize),
+
     #[error("job not found: {0}")]
     JobNotFound(String),
 

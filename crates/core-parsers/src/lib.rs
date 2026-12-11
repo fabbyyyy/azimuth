@@ -41,8 +41,8 @@ pub use registry::ParserRegistry;
 pub use report::{InspectReport, MoInspection, MoSummary, ParsePhase, ParseProgress, ParseSummary};
 pub use sink::{MemorySink, MemoryTable, RowSink, TeeSink};
 pub use sources::{
-    detect_format_from, expand_inputs, InputSource, SourceOptions, SourceSet,
-    DEFAULT_MAX_ENTRY_BYTES,
+    detect_format_from, expand_inputs, expand_inputs_cancellable, InputSource, SourceOptions,
+    SourceSet, DEFAULT_MAX_ENTRY_BYTES,
 };
 pub use vendor::{DataDomain, VendorFormat};
 pub use writer::FileOutputSink;

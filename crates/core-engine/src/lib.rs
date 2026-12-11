@@ -50,8 +50,8 @@ pub use pipeline::{
 };
 pub use sql_util::{quote_ident, quote_literal, sanitize_table_name, ColumnInfo, ExportSummary};
 pub use workspace::{
-    default_config_dir, AppMetadata, ProjectInfo, RecentProject, SavedOutputPreset,
-    UserPreferences, WorkspaceManager,
+    default_config_dir, AppMetadata, ConnectionLease, ProjectInfo, RecentProject,
+    SavedOutputPreset, UserPreferences, WorkspaceManager,
 };
 
 /// Re-export of the parser contract.

@@ -55,7 +55,8 @@ impl_telecom_parser!(ZteCmParser);
 
 fn looks_like_xml(ctx: &ScanCtx<'_>) -> Result<bool, ParserError> {
     let head = ctx.source.read_head(512)?;
-    Ok(String::from_utf8_lossy(&head).trim_start().starts_with('<'))
+    let head = crate::sources::strip_utf8_bom(&head);
+    Ok(String::from_utf8_lossy(head).trim_start().starts_with('<'))
 }
 
 fn cell_to_string(d: &Data) -> String {
@@ -231,6 +232,9 @@ struct ZteXmlHandler {
     // NBI table state
     object_type: Option<String>,
     field_names: HashMap<String, String>,
+    /// Inside an NBI `<FieldName>` block, where `<N i="..">` declares columns
+    /// (elsewhere `<n>` is an ordinary MO parameter).
+    in_field_name: bool,
     cm: Option<FieldBuf>,
 }
 
@@ -302,9 +306,10 @@ impl XmlHandler for ZteXmlHandler {
             }
             "fieldname" => {
                 self.field_names.clear();
+                self.in_field_name = true;
                 return Ok(());
             }
-            "n" => {
+            "n" if self.in_field_name => {
                 self.capture = Capture::N(attribute(e, "i").unwrap_or_default());
                 self.text.clear();
                 return Ok(());
@@ -371,6 +376,10 @@ impl XmlHandler for ZteXmlHandler {
             Capture::None => {}
         }
         let lower = local.to_ascii_lowercase();
+        if lower == "fieldname" && self.in_field_name {
+            self.in_field_name = false;
+            return Ok(());
+        }
         if lower == "cm" {
             if let Some(cm) = self.cm.take() {
                 let mo = self.object_type.clone().unwrap_or_else(|| "OBJECT".into());

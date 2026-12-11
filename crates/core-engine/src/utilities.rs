@@ -1,6 +1,6 @@
 //! Utilities: KML/KMZ sector export and the CSV → Excel combiner.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -145,15 +145,30 @@ pub fn kml_color(hex: &str, opacity: f64) -> String {
     format!("{a:02x}{b:02x}{g:02x}{r:02x}")
 }
 
-fn style_id(key: &str) -> String {
-    let mut s: String = key
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    if s.is_empty() {
-        s = "unknown".into();
+/// Unique, XML-safe style id per colour key. Ids use the `st_cat_` prefix
+/// (never colliding with the fixed `st_site` style) and are deduplicated so
+/// keys that sanitise alike (`LTE-700` vs `LTE 700`) keep distinct styles.
+fn style_ids<'a>(keys: impl IntoIterator<Item = &'a String>) -> HashMap<String, String> {
+    let mut used: HashSet<String> = HashSet::new();
+    let mut out = HashMap::new();
+    for key in keys {
+        let mut base: String = key
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        if base.is_empty() {
+            base = "unknown".into();
+        }
+        let base = format!("st_cat_{base}");
+        let mut id = base.clone();
+        let mut n = 2;
+        while !used.insert(id.clone()) {
+            id = format!("{base}_{n}");
+            n += 1;
+        }
+        out.insert(key.clone(), id);
     }
-    format!("st_{s}")
+    out
 }
 
 fn color_key(s: &GisSector, by: KmlColorBy) -> String {
@@ -244,6 +259,7 @@ pub fn render_kml(sectors: &[GisSector], options: &KmlOptions) -> (String, usize
             });
         colors.insert(k.clone(), color);
     }
+    let ids = style_ids(colors.keys());
 
     let mut kml = String::with_capacity(sectors.len() * 2048 + 4096);
     kml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -257,7 +273,7 @@ pub fn render_kml(sectors: &[GisSector], options: &KmlOptions) -> (String, usize
             "  <Style id=\"{id}\"><LabelStyle><scale>{ls}</scale></LabelStyle>\
              <LineStyle><color>{line}</color><width>{w}</width></LineStyle>\
              <PolyStyle><color>{fill}</color><fill>1</fill><outline>1</outline></PolyStyle></Style>",
-            id = style_id(k),
+            id = ids[k],
             ls = if options.label_sectors { "0.8" } else { "0" },
             line = kml_color(hex, 1.0),
             w = options.line_width.max(0.0),
@@ -310,14 +326,18 @@ pub fn render_kml(sectors: &[GisSector], options: &KmlOptions) -> (String, usize
                         r,
                         options.segments,
                     ),
-                    _ if options.segments != DEFAULT_WEDGE_SEGMENTS => sector_wedge_polygon(
-                        s.lat,
-                        s.lon,
-                        s.azimuth.unwrap_or(0.0),
-                        s.beamwidth,
-                        s.radius_m,
-                        options.segments,
-                    ),
+                    // Recompute when the cached wedge is missing (e.g. sectors
+                    // deserialised without geometry) or the resolution differs.
+                    _ if s.polygon.is_empty() || options.segments != DEFAULT_WEDGE_SEGMENTS => {
+                        sector_wedge_polygon(
+                            s.lat,
+                            s.lon,
+                            s.azimuth.unwrap_or(0.0),
+                            s.beamwidth,
+                            s.radius_m,
+                            options.segments,
+                        )
+                    }
                     _ => s.polygon.clone(),
                 };
                 let _ = writeln!(
@@ -327,7 +347,7 @@ pub fn render_kml(sectors: &[GisSector], options: &KmlOptions) -> (String, usize
                      <outerBoundaryIs><LinearRing><coordinates>{coords}</coordinates></LinearRing></outerBoundaryIs>\
                      </Polygon>\n      </Placemark>",
                     name = xml_escape(&s.cell_name),
-                    style = style_id(&color_key(s, options.color_by)),
+                    style = ids[&color_key(s, options.color_by)],
                     desc = cdata(&sector_description(s)),
                     coords = coords_string(&ring, options.altitude_m.max(0.0)),
                 );
@@ -671,6 +691,52 @@ mod tests {
         assert_eq!(kml_color("#000000", 0.0), "00000000");
         assert_eq!(xml_escape("a<b&\"c\""), "a&lt;b&amp;&quot;c&quot;");
         assert_eq!(cdata("x]]>y"), "<![CDATA[x]]]]><![CDATA[>y]]>");
+    }
+
+    fn sector(cell: &str, tech: &str) -> GisSector {
+        GisSector {
+            site_id: "S1".into(),
+            cell_name: cell.into(),
+            lat: 40.0,
+            lon: -3.0,
+            azimuth: Some(90.0),
+            beamwidth: 65.0,
+            radius_m: 500.0,
+            band: None,
+            technology: Some(tech.into()),
+            pci: None,
+            status: None,
+            attributes: BTreeMap::new(),
+            polygon: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn kml_style_ids_are_unique_and_wedges_recomputed() {
+        let sectors = vec![
+            sector("A", "LTE-700"),
+            sector("B", "LTE 700"),
+            sector("C", "site"),
+        ];
+        let (kml, _, _, styles) = render_kml(&sectors, &KmlOptions::default());
+        assert_eq!(styles, 4);
+        assert!(kml.contains("<Style id=\"st_cat_LTE_700\">"));
+        assert!(kml.contains("<Style id=\"st_cat_LTE_700_2\">"));
+        assert!(kml.contains("<Style id=\"st_cat_site\">"));
+        assert_eq!(kml.matches("<Style id=\"st_site\">").count(), 1);
+        // Each placemark points at its own style.
+        let a = kml.find("<name>A</name>").unwrap();
+        let b = kml.find("<name>B</name>").unwrap();
+        let style_after = |i: usize| {
+            let rest = &kml[i..];
+            let st = rest.find("#").unwrap();
+            rest[st + 1..].split('<').next().unwrap().to_string()
+        };
+        assert_ne!(style_after(a), style_after(b));
+        // Empty cached polygons are recomputed, never emitted as empty rings.
+        assert!(!kml.contains("<coordinates></coordinates>"));
+        let ring = sector_wedge_polygon(40.0, -3.0, 90.0, 65.0, 500.0, DEFAULT_WEDGE_SEGMENTS);
+        assert!(ring.len() > 3);
     }
 
     #[test]

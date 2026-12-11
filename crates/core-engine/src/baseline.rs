@@ -660,6 +660,39 @@ const FORBIDDEN_FILTER_WORDS: &[&str] = &[
     "getenv",
     "current_setting",
     "sniff_csv",
+    "from",
+    "table",
+    "values",
+    "with",
+    "describe",
+    "show",
+    "explain",
+    "pivot",
+    "unpivot",
+    "use",
+    "set",
+    "reset",
+    "begin",
+    "st_read",
+    "read_blob",
+    "read_text",
+    "httpfs",
+    "force",
+];
+
+/// Keywords that open a subquery when they directly follow `(`.
+const SUBQUERY_STARTERS: &[&str] = &[
+    "select",
+    "from",
+    "with",
+    "table",
+    "values",
+    "pivot",
+    "unpivot",
+    "describe",
+    "show",
+    "summarize",
+    "explain",
 ];
 
 /// Reject anything but a plain boolean predicate: no statement separators,
@@ -673,8 +706,19 @@ pub fn validate_filter_expr(expr: &str) -> EngineResult<()> {
     let mut depth: i32 = 0;
     let mut word = String::new();
     let mut chars = expr.chars().peekable();
-    let check_word = |w: &mut String| -> EngineResult<()> {
+    // True right after `(` until the first token: used to reject `(FROM ...)`,
+    // `(SELECT ...)` and friends with a clear message.
+    let mut after_open = false;
+    let check_word = |w: &mut String, after_open: &mut bool| -> EngineResult<()> {
+        if w.is_empty() {
+            return Ok(());
+        }
         let lw = w.to_ascii_lowercase();
+        if std::mem::take(after_open) && SUBQUERY_STARTERS.contains(&lw.as_str()) {
+            return Err(EngineError::InvalidInput(format!(
+                "unsafe filter expression (subqueries are not allowed): {expr}"
+            )));
+        }
         if FORBIDDEN_FILTER_WORDS.contains(&lw.as_str())
             || lw.starts_with("read_")
             || lw.starts_with("glob")
@@ -692,7 +736,12 @@ pub fn validate_filter_expr(expr: &str) -> EngineResult<()> {
     while let Some(ch) = chars.next() {
         match ch {
             '\'' => {
-                check_word(&mut word)?;
+                // `E'...'` escape strings allow backslash escapes that defeat
+                // the simple '' tokenizer below.
+                if word.eq_ignore_ascii_case("e") {
+                    return bad("escape string literals are not allowed");
+                }
+                check_word(&mut word, &mut after_open)?;
                 // Skip string literal ('' escapes).
                 loop {
                     match chars.next() {
@@ -706,7 +755,7 @@ pub fn validate_filter_expr(expr: &str) -> EngineResult<()> {
                 }
             }
             '"' => {
-                check_word(&mut word)?;
+                check_word(&mut word, &mut after_open)?;
                 loop {
                     match chars.next() {
                         Some('"') if chars.peek() == Some(&'"') => {
@@ -719,24 +768,32 @@ pub fn validate_filter_expr(expr: &str) -> EngineResult<()> {
                 }
             }
             ';' => return bad("';' is not allowed"),
+            // Dollar-quoted strings (`$$...$$`, `$tag$...$tag$`) and `$n`
+            // parameters hide arbitrary text from the tokenizer.
+            '$' => return bad("'$' is not allowed"),
             '-' if chars.peek() == Some(&'-') => return bad("comments are not allowed"),
             '/' if chars.peek() == Some(&'*') => return bad("comments are not allowed"),
             '(' => {
-                check_word(&mut word)?;
+                check_word(&mut word, &mut after_open)?;
                 depth += 1;
+                after_open = true;
             }
             ')' => {
-                check_word(&mut word)?;
+                check_word(&mut word, &mut after_open)?;
                 depth -= 1;
                 if depth < 0 {
                     return bad("unbalanced parentheses");
                 }
             }
             c if c.is_alphanumeric() || c == '_' => word.push(c),
-            _ => check_word(&mut word)?,
+            c if c.is_whitespace() => check_word(&mut word, &mut after_open)?,
+            _ => {
+                check_word(&mut word, &mut after_open)?;
+                after_open = false;
+            }
         }
     }
-    check_word(&mut word)?;
+    check_word(&mut word, &mut after_open)?;
     if depth != 0 {
         return bad("unbalanced parentheses");
     }
@@ -1717,6 +1774,44 @@ mod tests {
         assert!(validate_filter_expr("x = 1 -- c").is_err());
         assert!(validate_filter_expr("read_csv('/etc/passwd') IS NOT NULL").is_err());
         assert!(validate_filter_expr("(x = 1").is_err());
+    }
+
+    #[test]
+    fn filter_validation_blocks_dollar_quote_bypass() {
+        // `$$...$$` hides `'` from the tokenizer, letting a forbidden call
+        // look like it lives inside a string.
+        assert!(
+            validate_filter_expr("x = $$'$$ OR read_csv('/etc/passwd') IS NOT NULL --$$").is_err()
+        );
+        assert!(validate_filter_expr("x = $$abc$$").is_err());
+        assert!(validate_filter_expr("x = $tag$abc$tag$").is_err());
+        assert!(validate_filter_expr("x = $1").is_err());
+        // `$` inside a regular string literal is fine.
+        assert!(validate_filter_expr("x = '$$cost$$'").is_ok());
+    }
+
+    #[test]
+    fn filter_validation_blocks_escape_strings() {
+        assert!(validate_filter_expr(r"x = E'\' OR 1=1").is_err());
+        assert!(validate_filter_expr(r"x = e'\''").is_err());
+        // Identifiers ending in `e` followed by a space are still fine.
+        assert!(validate_filter_expr("name = 'e'").is_ok());
+        assert!(validate_filter_expr("state = 'x'").is_ok());
+    }
+
+    #[test]
+    fn filter_validation_blocks_from_subquery_bypass() {
+        let err = validate_filter_expr("x = (FROM '/etc/passwd' LIMIT 1)")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("subqueries"), "{err}");
+        assert!(validate_filter_expr("x IN (from read_text('/etc/passwd'))").is_err());
+        assert!(validate_filter_expr("x IN (VALUES (1))").is_err());
+        assert!(validate_filter_expr("x IN (WITH t AS (SELECT 1) TABLE t)").is_err());
+        assert!(validate_filter_expr("x = (TABLE secrets)").is_err());
+        assert!(validate_filter_expr("st_read('a.shp') IS NULL").is_err());
+        assert!(validate_filter_expr("x IN ('from', 'table')").is_ok());
+        assert!(validate_filter_expr("(a = 1) AND (b = 2)").is_ok());
     }
 
     #[test]

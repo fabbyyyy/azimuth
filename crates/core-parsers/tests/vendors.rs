@@ -132,6 +132,32 @@ fn huawei_cfgmml_commands_quotes_and_header() {
 }
 
 #[test]
+fn huawei_cfgmml_inline_trailing_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let mml = concat!(
+        "//NE Name: RNC01\n",
+        "ADD UCELLSETUP:CELLID=1, CELLNAME=\"A\"; // note: \"quoted\" text\n",
+        "ADD UCELLSETUP:CELLID=2, CELLNAME=\"B // not a comment\"; /* block \" */\n",
+        "ADD UCELLSETUP:CELLID=3, /* spans\n",
+        "lines; with \" quote */ CELLNAME=\"C\";\n",
+        "MOD UCELL:CELLID=1, MAXTXPOWER=430; /* trailing */ // and more\n",
+    );
+    let f = write(dir.path(), "RNC01.txt", mml);
+    let (_, tables) = parse_mem(vec![f], VendorFormat::HuaweiCfgMml, OutputConfig::default());
+    let cells = table(&tables, "UCELLSETUP");
+    assert_eq!(cells.rows.len(), 3, "{:?}", cells.rows);
+    assert_eq!(cells.value(0, "CELLNAME"), Some("A"));
+    assert_eq!(cells.value(1, "CELLID"), Some("2"));
+    assert_eq!(cells.value(1, "CELLNAME"), Some("B // not a comment"));
+    assert_eq!(cells.value(2, "CELLID"), Some("3"));
+    assert_eq!(cells.value(2, "CELLNAME"), Some("C"));
+    let modt = table(&tables, "UCELL_MOD");
+    assert_eq!(modt.rows.len(), 1);
+    assert_eq!(modt.value(0, "MAXTXPOWER"), Some("430"));
+    assert_eq!(modt.value(0, "NE_NAME"), Some("RNC01"));
+}
+
+#[test]
 fn huawei_cfgmml_separate_switches() {
     let dir = tempfile::tempdir().unwrap();
     let f = write(dir.path(), "RNC01.txt", CFGMML);
@@ -225,6 +251,92 @@ fn zte_xml_mo_and_nbi_variants() {
     assert_eq!(g.rows.len(), 2);
     assert_eq!(g.value(1, "CI"), Some("11"));
     assert_eq!(g.value(1, "DN"), Some("BSC=1,Cell=11"));
+}
+
+#[test]
+fn nokia_raml_nested_lists_join_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<raml version="2.0" xmlns="raml20.xsd">
+<cmData type="actual">
+<managedObject class="LNCEL" version="FL18" distName="PLMN-PLMN/MRBTS-1/LNBTS-1/LNCEL-1" id="1">
+<list name="outer">
+  <item>
+    <p name="a">1</p>
+    <list name="inner"><p>x</p><p>y</p></list>
+    <list name="deep"><item><p name="b">7</p></item></list>
+    <p name="c">3</p>
+  </item>
+</list>
+<p name="after">ok</p>
+</managedObject>
+</cmData>
+</raml>
+"#;
+    let f = write(dir.path(), "raml_nested.xml", xml);
+    let (_, tables) = parse_mem(vec![f], VendorFormat::NokiaRaml, OutputConfig::default());
+    let t = table(&tables, "LNCEL");
+    assert_eq!(t.value(0, "outer_a"), Some("1"), "{:?}", t.columns);
+    assert_eq!(t.value(0, "outer_inner"), Some("x;y"));
+    assert_eq!(t.value(0, "outer_deep_b"), Some("7"));
+    // Closing the inner list must not drop the outer list context.
+    assert_eq!(t.value(0, "outer_c"), Some("3"));
+    assert_eq!(t.value(0, "after"), Some("ok"));
+}
+
+#[test]
+fn zte_xml_keeps_mo_parameter_named_n() {
+    let dir = tempfile::tempdir().unwrap();
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<bulkCmConfigDataFile vendor="ZTE">
+<configData>
+<MeLocalDn>SubNetwork=1,ManagedElement=7</MeLocalDn>
+<mo className="Antenna" ldn="Antenna=1">
+  <n>4</n>
+  <tilt>2</tilt>
+</mo>
+</configData>
+</bulkCmConfigDataFile>
+"#;
+    let f = write(dir.path(), "zte_ant.xml", xml);
+    let (_, tables) = parse_mem(vec![f], VendorFormat::ZteCm, OutputConfig::default());
+    let t = table(&tables, "Antenna");
+    assert_eq!(t.rows.len(), 1);
+    assert_eq!(t.value(0, "n"), Some("4"), "{:?}", t.columns);
+    assert_eq!(t.value(0, "tilt"), Some("2"));
+
+    // NBI `<FieldName><N ..>` still declares columns.
+    let f = write(dir.path(), "nbi.xml", ZTE_NBI);
+    let (_, tables) = parse_mem(vec![f], VendorFormat::ZteCm, OutputConfig::default());
+    assert_eq!(table(&tables, "GsmCell").value(0, "LAC"), Some("100"));
+}
+
+#[test]
+fn bom_prefixed_cnaiv2_and_zte_txt_are_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    // CNAIv2 CSV with a UTF-8 BOM.
+    let csv = write(
+        dir.path(),
+        "cnai_export.csv",
+        "\u{feff}subnetwork,bsc,object,cell,bspwr\nONRM,BSC01,cell,C1,47\n",
+    );
+    let (summary, tables) = parse_mem(vec![csv], VendorFormat::Auto, OutputConfig::default());
+    assert_eq!(summary.vendor, VendorFormat::EricssonCnaiV2);
+    let t = table(&tables, "cell");
+    assert_eq!(t.value(0, "bspwr"), Some("47"));
+    assert_eq!(t.value(0, "subnetwork"), Some("ONRM"));
+
+    // CNAIv2 block export with a UTF-8 BOM.
+    let blocks = write(dir.path(), "cnai_blocks.txt", &format!("\u{feff}{CNAI}"));
+    let (summary, tables) = parse_mem(vec![blocks], VendorFormat::Auto, OutputConfig::default());
+    assert_eq!(summary.vendor, VendorFormat::EricssonCnaiV2);
+    assert_eq!(table(&tables, "cell").value(0, "DOMAIN"), Some("RNW"));
+
+    // ZTE XML saved as `.txt` with a UTF-8 BOM.
+    let txt = write(dir.path(), "zte_dump.txt", &format!("\u{feff}{ZTE_XML}"));
+    let (summary, tables) = parse_mem(vec![txt], VendorFormat::Auto, OutputConfig::default());
+    assert_eq!(summary.vendor, VendorFormat::ZteCm);
+    assert_eq!(table(&tables, "EUtranCellFDD").rows.len(), 2);
 }
 
 #[test]

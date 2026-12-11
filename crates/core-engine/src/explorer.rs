@@ -255,22 +255,19 @@ pub fn build_filter_clause(
             }
             FilterOp::Eq | FilterOp::Neq => {
                 let neg = f.op == FilterOp::Neq;
-                if is_numeric_type(&col.data_type) {
-                    match parse_number(&value) {
-                        Some(_) => {
-                            let op = if neg { "IS DISTINCT FROM" } else { "=" };
-                            preds.push(format!("{ident} {op} TRY_CAST(? AS DOUBLE)"));
-                        }
-                        None => {
-                            let op = if neg { "IS DISTINCT FROM" } else { "=" };
-                            preds.push(format!("{} {op} ?", text_expr(&col.name)));
-                        }
+                let op = if neg { "IS DISTINCT FROM" } else { "=" };
+                match parse_number(&value).filter(|_| is_numeric_type(&col.data_type)) {
+                    Some(n) => {
+                        // Bind the normalised number: `TRY_CAST('19,43' AS
+                        // DOUBLE)` is NULL, so decimal-comma input never matched.
+                        preds.push(format!("{ident} {op} TRY_CAST(? AS DOUBLE)"));
+                        binds.push(n.to_string());
                     }
-                } else {
-                    let op = if neg { "IS DISTINCT FROM" } else { "=" };
-                    preds.push(format!("{} {op} ?", text_expr(&col.name)));
+                    None => {
+                        preds.push(format!("{} {op} ?", text_expr(&col.name)));
+                        binds.push(value);
+                    }
                 }
-                binds.push(value);
             }
             FilterOp::Gt | FilterOp::Lt | FilterOp::Gte | FilterOp::Lte => {
                 let op = match f.op {
@@ -400,6 +397,8 @@ pub fn query_table_page(
 }
 
 /// Resolve the export SELECT and its bind values.
+/// SQL, binds and headers of an export. With `max_rows = Some(m)` the query
+/// fetches `m + 1` rows so callers can tell whether the cap truncated output.
 fn export_query(
     conn: &Connection,
     req: &TableExportRequest,
@@ -427,7 +426,7 @@ fn export_query(
         .join(", ");
     let mut sql = assemble_select(&req.table_name, &select_cols, &where_sql, &order_sql);
     if let Some(m) = req.max_rows {
-        sql.push_str(&format!(" LIMIT {m}"));
+        sql.push_str(&format!(" LIMIT {}", m.saturating_add(1)));
     }
     Ok((sql, binds, selected))
 }
@@ -460,10 +459,15 @@ pub fn export_table_to_csv(
         let csv_err = |e: csv::Error| EngineError::Other(format!("CSV write error: {e}"));
         w.write_record(&headers).map_err(csv_err)?;
         let mut n = 0u64;
+        let mut truncated = false;
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query(params_from_iter(binds.iter()))?;
         let ncols = headers.len();
         while let Some(row) = rows.next()? {
+            if req.max_rows.is_some_and(|m| n >= m) {
+                truncated = true;
+                break;
+            }
             let rec: Vec<String> = (0..ncols)
                 .map(|i| {
                     row.get::<_, duckdb::types::Value>(i)
@@ -476,7 +480,7 @@ pub fn export_table_to_csv(
         }
         w.flush().map_err(|e| EngineError::io(output_path, e))?;
         drop(w);
-        Ok(ExportSummary::new(output_path, "csv", n, false, start))
+        Ok(ExportSummary::new(output_path, "csv", n, truncated, start))
     })
 }
 
@@ -508,7 +512,7 @@ pub fn export_table_to_xlsx(
         let mut n = 0u64;
         let mut truncated = false;
         while let Some(row) = rows.next()? {
-            if n as usize >= EXCEL_MAX_DATA_ROWS {
+            if n as usize >= EXCEL_MAX_DATA_ROWS || req.max_rows.is_some_and(|m| n >= m) {
                 truncated = true;
                 break;
             }

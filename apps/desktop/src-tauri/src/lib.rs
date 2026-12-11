@@ -72,6 +72,7 @@ pub fn run() {
             commands::app::delete_output_preset,
             commands::app::get_preferences,
             commands::app::update_preferences,
+            commands::app::reveal_path,
             // jobs
             commands::jobs::list_jobs,
             commands::jobs::get_job,

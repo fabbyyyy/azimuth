@@ -255,11 +255,28 @@ impl ParseArgs {
             .unwrap_or_default();
         c.format = match (self.format, self.preset, &self.db, &self.output) {
             (Some(f), _, _, _) => f.into(),
-            (None, Some(_), _, _) => c.format,
+            // A preset combined with --db also loads the project database.
+            (None, Some(p), Some(_), _) => match c.format {
+                OutputFormat::Csv => OutputFormat::CsvAndDuckDb,
+                OutputFormat::Parquet => OutputFormat::ParquetAndDuckDb,
+                f if f.writes_duckdb() => f,
+                f => anyhow::bail!(
+                    "--db cannot be combined with preset {:?}: {f:?} output cannot also be \
+                     loaded into DuckDB (pass --format explicitly)",
+                    OutputPreset::from(p).id()
+                ),
+            },
+            (None, Some(_), None, _) => c.format,
             (None, None, Some(_), None) => OutputFormat::DuckDb,
             (None, None, Some(_), Some(_)) => OutputFormat::CsvAndDuckDb,
             (None, None, None, _) => OutputFormat::Csv,
         };
+        if c.format == OutputFormat::DuckDb && self.output.is_some() {
+            anyhow::bail!(
+                "-o/--output is not used by DuckDB-only output; drop it or use \
+                 --format csv-duckdb / parquet-duckdb"
+            );
+        }
         if let Some(d) = self.delimiter {
             c.delimiter = d;
         }
@@ -514,6 +531,82 @@ mod tests {
             cfg(&["a.xml", "--preset", "parquet-analytics"]).format,
             OutputFormat::Parquet
         );
+    }
+
+    fn cfg_err(argv: &[&str]) -> String {
+        let mut v = vec!["t"];
+        v.extend_from_slice(argv);
+        T::try_parse_from(v)
+            .unwrap()
+            .args
+            .config()
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn preset_with_db_also_writes_duckdb() {
+        let db = ["--db", "p.duckdb", "-o", "out"];
+        let with = |preset: &str| {
+            let mut v = vec!["a.xml", "--preset", preset];
+            v.extend_from_slice(&db);
+            cfg(&v)
+        };
+        assert_eq!(with("standard-csv").format, OutputFormat::CsvAndDuckDb);
+        assert_eq!(
+            with("excel-latam-semicolon").format,
+            OutputFormat::CsvAndDuckDb
+        );
+        assert_eq!(
+            with("parquet-analytics").format,
+            OutputFormat::ParquetAndDuckDb
+        );
+        // Preset dialect is kept while upgrading.
+        assert_eq!(with("excel-latam-semicolon").delimiter, ';');
+        assert_eq!(
+            cfg(&["a.xml", "--preset", "duckdb-direct", "--db", "p.duckdb"]).format,
+            OutputFormat::DuckDb
+        );
+        // Formats that cannot also write DuckDB fail fast.
+        let err = cfg_err(&[
+            "a.xml",
+            "--preset",
+            "excel-workbook",
+            "--db",
+            "p.duckdb",
+            "-o",
+            "o",
+        ]);
+        assert!(err.contains("--db cannot be combined"), "{err}");
+        // An explicit --format still wins.
+        assert_eq!(
+            cfg(&[
+                "a.xml",
+                "--preset",
+                "standard-csv",
+                "--db",
+                "p.duckdb",
+                "-o",
+                "o",
+                "--format",
+                "csv"
+            ])
+            .format,
+            OutputFormat::Csv
+        );
+        // -o makes no sense for DuckDB-only output.
+        let err = cfg_err(&[
+            "a.xml",
+            "--preset",
+            "duckdb-direct",
+            "--db",
+            "p.duckdb",
+            "-o",
+            "o",
+        ]);
+        assert!(err.contains("-o/--output is not used"), "{err}");
+        let err = cfg_err(&["a.xml", "--format", "duckdb", "--db", "p.duckdb", "-o", "o"]);
+        assert!(err.contains("-o/--output is not used"), "{err}");
     }
 
     #[test]

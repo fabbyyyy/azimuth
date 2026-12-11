@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex};
 use flate2::read::MultiGzDecoder;
 
 use crate::error::ParserError;
+use crate::parser::ParseCancelToken;
 use crate::vendor::VendorFormat;
 
 /// Default cap for a single decompressed archive entry / gzip stream (4 GiB).
@@ -286,6 +287,12 @@ impl InputSource {
     }
 }
 
+/// Drop a leading UTF-8 byte-order mark (`EF BB BF`), which `trim_start`
+/// does not treat as whitespace.
+pub(crate) fn strip_utf8_bom(head: &[u8]) -> &[u8] {
+    head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head)
+}
+
 /// Format detection from a file name and head bytes.
 ///
 /// Spreadsheets are ZTE tabular dumps; CSV files are ZTE when they mention ZTE
@@ -300,6 +307,7 @@ pub fn detect_format_from(name: &str, head: &[u8]) -> Option<VendorFormat> {
     match ext.as_str() {
         "xlsx" | "xlsm" | "xls" | "xlsb" => return Some(VendorFormat::ZteCm),
         "csv" => {
+            let head = strip_utf8_bom(head);
             let text = String::from_utf8_lossy(&head[..head.len().min(16 * 1024)]);
             let lower = text.to_ascii_lowercase();
             if lower.trim_start().starts_with("subnetwork,") {
@@ -345,13 +353,26 @@ pub fn expand_inputs(
     inputs: &[PathBuf],
     options: &SourceOptions,
 ) -> Result<SourceSet, ParserError> {
+    expand_inputs_cancellable(inputs, options, None)
+}
+
+/// [`expand_inputs`] that stops with [`ParserError::Cancelled`] as soon as
+/// `cancel` is set — between files/entries and while extracting large
+/// archive members.
+pub fn expand_inputs_cancellable(
+    inputs: &[PathBuf],
+    options: &SourceOptions,
+    cancel: Option<&ParseCancelToken>,
+) -> Result<SourceSet, ParserError> {
     let mut ex = Expander {
         options,
+        cancel,
         spool: Mutex::new(None),
         out: Vec::new(),
         warnings: Vec::new(),
     };
     for input in inputs {
+        ex.check_cancelled()?;
         let meta = fs::metadata(input).map_err(|e| ParserError::io(input, e))?;
         if meta.is_dir() {
             let mut files = Vec::new();
@@ -378,6 +399,7 @@ pub fn expand_inputs(
                 files.push(entry.into_path());
             }
             for f in files {
+                ex.check_cancelled()?;
                 let display = f.to_string_lossy().into_owned();
                 let base = file_base_name(&display);
                 ex.expand_disk_file(&f, display, base, 0, None)?;
@@ -397,6 +419,7 @@ pub fn expand_inputs(
 
 struct Expander<'o> {
     options: &'o SourceOptions,
+    cancel: Option<&'o ParseCancelToken>,
     spool: Mutex<Option<Arc<SpoolDir>>>,
     out: Vec<InputSource>,
     warnings: Vec<String>,
@@ -432,6 +455,8 @@ fn kind_of(name: &str, magic: &[u8]) -> Kind {
     }
 }
 
+/// Logical name of a gzip member: drop a trailing `.gz` / `.gzip`. Other names
+/// (including `.tgz`, since tar is not supported) are kept as-is.
 fn strip_gz(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     for suf in [".gz", ".gzip"] {
@@ -439,10 +464,37 @@ fn strip_gz(name: &str) -> String {
             return name[..name.len() - suf.len()].to_string();
         }
     }
-    if lower.ends_with(".tgz") {
-        return format!("{}.tar", &name[..name.len() - 4]);
-    }
     name.to_string()
+}
+
+/// Kinds that open a new archive level (counted against `max_archive_depth`).
+/// Spreadsheets are leaves even though they are zip files internally.
+fn is_archive_kind(kind: Kind) -> bool {
+    matches!(kind, Kind::Gzip | Kind::Zip | Kind::SevenZ)
+}
+
+/// Wraps a reader so extraction aborts promptly once `cancel` is set.
+struct CancelReader<'c, R> {
+    inner: R,
+    cancel: Option<&'c ParseCancelToken>,
+}
+
+impl<R: Read> Read for CancelReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self
+            .cancel
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, CANCELLED_MSG));
+        }
+        self.inner.read(buf)
+    }
+}
+
+const CANCELLED_MSG: &str = "azimuth: extraction cancelled";
+
+fn is_cancel_error(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Interrupted && e.to_string() == CANCELLED_MSG
 }
 
 fn file_base_name(name: &str) -> String {
@@ -479,6 +531,13 @@ fn read_magic(r: &mut dyn Read) -> io::Result<Vec<u8>> {
 }
 
 impl Expander<'_> {
+    fn check_cancelled(&self) -> Result<(), ParserError> {
+        match self.cancel {
+            Some(c) => crate::parser::check_cancelled(c),
+            None => Ok(()),
+        }
+    }
+
     fn spool_dir(&self) -> Result<Arc<SpoolDir>, ParserError> {
         let mut guard = self.spool.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(s) = guard.as_ref() {
@@ -499,10 +558,22 @@ impl Expander<'_> {
         let dir = self.spool_dir()?;
         let path = dir.next_path(base_name);
         let mut out = File::create(&path).map_err(|e| ParserError::io(&path, e))?;
-        let mut limited = LimitedReader::new(reader, self.options.max_entry_bytes);
-        io::copy(&mut limited, &mut out).map_err(|e| ParserError::Archive {
-            path: origin.to_path_buf(),
-            message: format!("failed to extract '{base_name}': {e}"),
+        let mut limited = LimitedReader::new(
+            CancelReader {
+                inner: reader,
+                cancel: self.cancel,
+            },
+            self.options.max_entry_bytes,
+        );
+        io::copy(&mut limited, &mut out).map_err(|e| {
+            if is_cancel_error(&e) {
+                ParserError::Cancelled
+            } else {
+                ParserError::Archive {
+                    path: origin.to_path_buf(),
+                    message: format!("failed to extract '{base_name}': {e}"),
+                }
+            }
         })?;
         out.flush().map_err(|e| ParserError::io(&path, e))?;
         Ok((path, dir))
@@ -546,9 +617,8 @@ impl Expander<'_> {
         let magic = read_magic(&mut file).map_err(|e| ParserError::io(path, e))?;
         drop(file);
         let kind = kind_of(&base_name, &magic);
-        if matches!(kind, Kind::Gzip | Kind::Zip | Kind::SevenZ)
-            && depth > self.options.max_archive_depth
-        {
+        // Gzip is checked below once we know whether it wraps an archive.
+        if matches!(kind, Kind::Zip | Kind::SevenZ) && depth > self.options.max_archive_depth {
             self.warnings.push(format!(
                 "skipped {display}: archive nesting deeper than {}",
                 self.options.max_archive_depth
@@ -592,10 +662,20 @@ impl Expander<'_> {
                     });
                 } else {
                     // Archive (or spreadsheet / double gzip) inside gzip: spool it.
+                    let wraps_archive = is_archive_kind(inner_kind);
+                    if wraps_archive && depth > self.options.max_archive_depth {
+                        self.warnings.push(format!(
+                            "skipped {display}: archive nesting deeper than {}",
+                            self.options.max_archive_depth
+                        ));
+                        return Ok(());
+                    }
                     let file = File::open(path).map_err(|e| ParserError::io(path, e))?;
                     let mut dec = MultiGzDecoder::new(BufReader::new(file));
                     let (spooled, dir) = self.spool(&mut dec, &inner_name, path)?;
-                    self.expand_disk_file(&spooled, display, inner_name, depth + 1, Some(dir))?;
+                    // A gzip-wrapped spreadsheet is a leaf: no extra level.
+                    let next = if wraps_archive { depth + 1 } else { depth };
+                    self.expand_disk_file(&spooled, display, inner_name, next, Some(dir))?;
                 }
             }
             Kind::Zip => self.expand_zip(path, &display, depth, spool)?,
@@ -630,6 +710,7 @@ impl Expander<'_> {
             entries.push((i, name, entry.size()));
         }
         for (index, name, size) in entries {
+            self.check_cancelled()?;
             if !self.options.include_hidden && name.split(['/', '\\']).any(is_hidden_or_junk) {
                 continue;
             }
@@ -643,9 +724,11 @@ impl Expander<'_> {
                 })?
             };
             let kind = kind_of(&base, &magic);
-            let needs_spool = match kind {
-                Kind::Plain => false,
-                Kind::Zip | Kind::SevenZ | Kind::Seekable => true,
+            // (needs spooling, opens a new archive level)
+            let (needs_spool, nested_archive) = match kind {
+                Kind::Plain => (false, false),
+                Kind::Seekable => (true, false),
+                Kind::Zip | Kind::SevenZ => (true, true),
                 Kind::Gzip => {
                     let mut entry = archive.by_index(index).map_err(zerr)?;
                     let mut dec = MultiGzDecoder::new(&mut entry);
@@ -653,11 +736,12 @@ impl Expander<'_> {
                         path: path.to_path_buf(),
                         message: format!("invalid gzip entry '{name}': {e}"),
                     })?;
-                    kind_of(&strip_gz(&base), &inner) != Kind::Plain
+                    let inner_kind = kind_of(&strip_gz(&base), &inner);
+                    (inner_kind != Kind::Plain, is_archive_kind(inner_kind))
                 }
             };
             if needs_spool {
-                if depth + 1 > self.options.max_archive_depth {
+                if nested_archive && depth + 1 > self.options.max_archive_depth {
                     self.warnings.push(format!(
                         "skipped {entry_display}: archive nesting deeper than {}",
                         self.options.max_archive_depth
@@ -699,6 +783,7 @@ impl Expander<'_> {
         let dir = self.spool_dir()?;
         let max = self.options.max_entry_bytes;
         let include_hidden = self.options.include_hidden;
+        let cancel = self.cancel;
         let mut extracted: Vec<(PathBuf, String)> = Vec::new();
         let mut failure: Option<ParserError> = None;
         reader
@@ -707,15 +792,33 @@ impl Expander<'_> {
                     return Ok(true);
                 }
                 let name = entry.name().to_string();
+                if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                    failure = Some(ParserError::Cancelled);
+                    return Ok(false);
+                }
+                let mut r = CancelReader { inner: r, cancel };
                 if !include_hidden && name.split(['/', '\\']).any(is_hidden_or_junk) {
-                    io::copy(r, &mut io::sink())?;
+                    // Skipped entries are still decompressed (solid blocks):
+                    // bound them like extracted ones.
+                    if let Err(e) = io::copy(&mut LimitedReader::new(&mut r, max), &mut io::sink())
+                    {
+                        failure = Some(if is_cancel_error(&e) {
+                            ParserError::Cancelled
+                        } else {
+                            ParserError::Archive {
+                                path: path.to_path_buf(),
+                                message: format!("failed to skip '{name}': {e}"),
+                            }
+                        });
+                        return Err(sevenz_rust2::Error::from(e));
+                    }
                     return Ok(true);
                 }
                 let base = file_base_name(&name);
                 let target = dir.next_path(&base);
                 let res = (|| -> io::Result<()> {
                     let mut out = File::create(&target)?;
-                    let mut limited = LimitedReader::new(r, max);
+                    let mut limited = LimitedReader::new(&mut r, max);
                     io::copy(&mut limited, &mut out)?;
                     out.flush()
                 })();
@@ -723,6 +826,10 @@ impl Expander<'_> {
                     Ok(()) => {
                         extracted.push((target, name));
                         Ok(true)
+                    }
+                    Err(e) if is_cancel_error(&e) => {
+                        failure = Some(ParserError::Cancelled);
+                        Err(sevenz_rust2::Error::from(e))
                     }
                     Err(e) => {
                         failure = Some(ParserError::Archive {
@@ -734,7 +841,12 @@ impl Expander<'_> {
                 }
             })
             .map_err(|e| failure.take().unwrap_or_else(|| aerr(e)))?;
+        if let Some(f) = failure.take() {
+            // Stopped early (cancellation) without an archive error.
+            return Err(f);
+        }
         for (spooled, name) in extracted {
+            self.check_cancelled()?;
             let base = file_base_name(&name);
             let entry_display = format!("{display}!/{name}");
             self.expand_disk_file(&spooled, entry_display, base, depth + 1, Some(dir.clone()))?;
@@ -835,7 +947,10 @@ mod tests {
     fn gz_names() {
         assert_eq!(strip_gz("a.xml.gz"), "a.xml");
         assert_eq!(strip_gz("A.MML.GZ"), "A.MML");
-        assert_eq!(strip_gz("x.tgz"), "x.tar");
+        // tar is not supported: `.tgz` is not rewritten to a fake `.tar`.
+        assert_eq!(strip_gz("x.tgz"), "x.tgz");
+        assert_eq!(strip_gz("x.xml.gzip"), "x.xml");
+        assert_eq!(strip_gz(".gz"), ".gz");
         assert_eq!(strip_gz("plain.xml"), "plain.xml");
     }
 }

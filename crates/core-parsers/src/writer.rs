@@ -371,26 +371,36 @@ struct XlsxSink {
     finished: bool,
 }
 
+/// Excel rejects sheet names that start or end with `'`; leading/trailing
+/// blanks are trimmed too. Must run *after* every truncation.
+fn trim_sheet_edges(s: &str) -> &str {
+    s.trim_matches([' ', '\''])
+}
+
 /// Make a valid, ≤31-char Excel sheet name.
 pub fn sanitize_sheet_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {
-            if matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\') {
+            if matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\') || c.is_control() {
                 '_'
             } else {
                 c
             }
         })
         .collect();
-    let cleaned = cleaned.trim_matches('\'').trim();
+    let cleaned = trim_sheet_edges(&cleaned);
     let cleaned = if cleaned.is_empty() { "Sheet" } else { cleaned };
     let cleaned = if cleaned.eq_ignore_ascii_case("history") {
         "History_"
     } else {
         cleaned
     };
-    cleaned.chars().take(31).collect()
+    let truncated: String = cleaned.chars().take(31).collect();
+    match trim_sheet_edges(&truncated) {
+        "" => "Sheet".to_string(),
+        t => t.to_string(),
+    }
 }
 
 fn truncated_with_suffix(base: &str, n: Option<usize>) -> String {
@@ -400,6 +410,10 @@ fn truncated_with_suffix(base: &str, n: Option<usize>) -> String {
             let suffix = format!("~{n}");
             let keep = 31usize.saturating_sub(suffix.chars().count());
             let head: String = base.chars().take(keep).collect();
+            let head = match trim_sheet_edges(&head) {
+                "" => "Sheet",
+                h => h,
+            };
             format!("{head}{suffix}")
         }
     }
@@ -730,6 +744,31 @@ mod tests {
                 .count(),
             31
         );
+    }
+
+    #[test]
+    fn sheet_names_trim_after_truncation_and_drop_controls() {
+        // Apostrophe lands exactly at char 31 after truncation.
+        let name = format!("{}'abc", "x".repeat(30));
+        let s = sanitize_sheet_name(&name);
+        assert_eq!(s, "x".repeat(30));
+        assert!(!s.ends_with('\''));
+        assert_eq!(sanitize_sheet_name(" 'foo' "), "foo");
+        assert_eq!(sanitize_sheet_name("a\tb\nc\r\0"), "a_b_c__");
+        assert_eq!(sanitize_sheet_name("''"), "Sheet");
+        assert_eq!(sanitize_sheet_name("   "), "Sheet");
+        // Space at char 31 is trimmed too.
+        assert_eq!(
+            sanitize_sheet_name(&format!("{} tail", "y".repeat(30))),
+            "y".repeat(30)
+        );
+        // Suffixed variant also trims the truncated head.
+        let base = format!("{}'zz", "q".repeat(28));
+        assert_eq!(
+            truncated_with_suffix(&base, Some(2)),
+            format!("{}~2", "q".repeat(28))
+        );
+        assert_eq!(truncated_with_suffix("'", Some(3)), "Sheet~3");
     }
 
     #[test]

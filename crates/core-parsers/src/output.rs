@@ -334,6 +334,11 @@ impl OutputConfig {
                     self.quote_char
                 )));
             }
+            if matches!(self.quote_char, '\n' | '\r' | '\0') {
+                return Err(ParserError::InvalidConfig(
+                    "quote character cannot be a line break or NUL".into(),
+                ));
+            }
             if d == self.quote_char {
                 return Err(ParserError::InvalidConfig(
                     "delimiter and quote character must differ".into(),
@@ -349,6 +354,23 @@ impl OutputConfig {
             return Err(ParserError::InvalidConfig(
                 "max_rows_per_mo must be greater than zero".into(),
             ));
+        }
+        for (field, value) in [
+            ("file_prefix", &self.file_prefix),
+            ("file_suffix", &self.file_suffix),
+        ] {
+            // Prefix/suffix are glued onto output file names: they must never
+            // traverse or escape the output directory.
+            if value.contains(['/', '\\']) || value.contains("..") {
+                return Err(ParserError::InvalidConfig(format!(
+                    "{field} cannot contain path separators or '..'"
+                )));
+            }
+            if value.chars().any(char::is_control) {
+                return Err(ParserError::InvalidConfig(format!(
+                    "{field} cannot contain control characters"
+                )));
+            }
         }
         for p in self
             .include_mos
@@ -470,6 +492,35 @@ impl From<OutputPreset> for OutputConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_rejects_unsafe_prefix_suffix_and_quote() {
+        let ok = OutputConfig {
+            file_prefix: "ERI_".into(),
+            file_suffix: "_2026.v1".into(),
+            ..Default::default()
+        };
+        assert!(ok.validate().is_ok());
+        for bad in ["../x", "a/b", "a\\b", "..", "x..y", "a\0", "a\nb", "\t"] {
+            let p = OutputConfig {
+                file_prefix: bad.into(),
+                ..Default::default()
+            };
+            assert!(p.validate().is_err(), "prefix {bad:?} accepted");
+            let s = OutputConfig {
+                file_suffix: bad.into(),
+                ..Default::default()
+            };
+            assert!(s.validate().is_err(), "suffix {bad:?} accepted");
+        }
+        for q in ['\n', '\r', '\0'] {
+            let c = OutputConfig {
+                quote_char: q,
+                ..Default::default()
+            };
+            assert!(c.validate().is_err(), "quote {q:?} accepted");
+        }
+    }
 
     #[test]
     fn defaults_are_sane() {

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use azimuth_parsers::{OutputConfig, OutputPreset, VendorFormat};
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -148,14 +149,75 @@ struct ProjectSlot {
     suspended: bool,
 }
 
+/// Decrements the workspace's active-lease counter when dropped.
+#[derive(Debug)]
+struct LeaseGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for LeaseGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A connection pinned to the active project for background work (parse /
+/// ingest). While any lease is alive the workspace refuses to close, switch
+/// or suspend the project, since the cloned connection keeps the DuckDB file
+/// (and its OS lock) open.
+///
+/// Dereferences to [`Connection`]. The lease is released when dropped (the
+/// connection is dropped before the counter is decremented).
+pub struct ConnectionLease {
+    // Field order matters: `conn` is dropped before `guard`.
+    conn: Connection,
+    guard: Option<LeaseGuard>,
+}
+
+impl std::fmt::Debug for ConnectionLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectionLease")
+            .field("tracked", &self.guard.is_some())
+            .finish()
+    }
+}
+
+impl ConnectionLease {
+    /// Wrap a connection that is not tracked by any workspace (e.g. a scratch
+    /// in-memory database).
+    pub fn untracked(conn: Connection) -> Self {
+        Self { conn, guard: None }
+    }
+
+    /// Whether this lease is counted by a [`WorkspaceManager`].
+    pub fn is_tracked(&self) -> bool {
+        self.guard.is_some()
+    }
+}
+
+impl std::ops::Deref for ConnectionLease {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+impl std::ops::DerefMut for ConnectionLease {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
 /// Owns app metadata and the active project connection.
 ///
 /// All DuckDB access goes through [`WorkspaceManager::with_conn`], which
-/// serializes use of the single connection behind a mutex.
+/// serializes use of the single connection behind a mutex. Background loads
+/// use a [`ConnectionLease`] from [`WorkspaceManager::lease_connection`].
 pub struct WorkspaceManager {
     config_dir: PathBuf,
     metadata: Mutex<AppMetadata>,
     project: Mutex<ProjectSlot>,
+    active_leases: Arc<AtomicUsize>,
 }
 
 impl std::fmt::Debug for WorkspaceManager {
@@ -261,6 +323,7 @@ impl WorkspaceManager {
             config_dir,
             metadata: Mutex::new(metadata),
             project: Mutex::new(ProjectSlot::default()),
+            active_leases: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -347,6 +410,7 @@ impl WorkspaceManager {
         path: impl AsRef<Path>,
         name: Option<&str>,
     ) -> EngineResult<ProjectInfo> {
+        self.ensure_no_leases()?;
         let path = normalize_project_path(path.as_ref());
         if path.exists() {
             return Err(EngineError::ProjectExists(path));
@@ -373,6 +437,7 @@ impl WorkspaceManager {
 
     /// Open an existing project database and make it active.
     pub fn open_project(&self, path: impl AsRef<Path>) -> EngineResult<ProjectInfo> {
+        self.ensure_no_leases()?;
         let path = path.as_ref();
         if !path.is_file() {
             return Err(EngineError::ProjectNotFound(path.to_path_buf()));
@@ -412,6 +477,11 @@ impl WorkspaceManager {
                 close_connection(conn);
                 return Err(EngineError::ConnectionSuspended);
             }
+            if let Err(e) = self.ensure_no_leases() {
+                drop(slot);
+                close_connection(conn);
+                return Err(e);
+            }
             if let Some(old) = slot.conn.take() {
                 close_connection(old);
             }
@@ -444,6 +514,7 @@ impl WorkspaceManager {
         if slot.suspended {
             return Err(EngineError::ConnectionSuspended);
         }
+        self.ensure_no_leases()?;
         if let Some(conn) = slot.conn.take() {
             close_connection(conn);
         }
@@ -511,6 +582,48 @@ impl WorkspaceManager {
         f(conn)
     }
 
+    /// Pin a cloned connection to the active project for background work.
+    ///
+    /// The lease is counted under the project lock, so close / switch /
+    /// suspend either see it or happen strictly before it is taken.
+    pub fn lease_connection(&self) -> EngineResult<ConnectionLease> {
+        let mut slot = lock(&self.project);
+        let path = match &slot.info {
+            Some(info) => info.path.clone(),
+            None => return Err(EngineError::NoActiveProject),
+        };
+        if slot.suspended {
+            return Err(EngineError::ConnectionSuspended);
+        }
+        if slot.conn.is_none() {
+            slot.conn = Some(open_connection(&path)?);
+        }
+        let conn = slot
+            .conn
+            .as_ref()
+            .expect("connection just ensured")
+            .try_clone()?;
+        self.active_leases.fetch_add(1, Ordering::SeqCst);
+        Ok(ConnectionLease {
+            conn,
+            guard: Some(LeaseGuard {
+                active: self.active_leases.clone(),
+            }),
+        })
+    }
+
+    /// Number of live [`ConnectionLease`]s on the active project.
+    pub fn active_leases(&self) -> usize {
+        self.active_leases.load(Ordering::SeqCst)
+    }
+
+    fn ensure_no_leases(&self) -> EngineResult<()> {
+        match self.active_leases() {
+            0 => Ok(()),
+            n => Err(EngineError::ProjectBusy(n)),
+        }
+    }
+
     /// Whether the connection is currently released for an external process.
     pub fn is_suspended(&self) -> bool {
         lock(&self.project).suspended
@@ -534,6 +647,7 @@ impl WorkspaceManager {
             if slot.suspended {
                 return Err(EngineError::ConnectionSuspended);
             }
+            self.ensure_no_leases()?;
             if let Some(conn) = slot.conn.take() {
                 close_connection(conn);
             }
@@ -759,6 +873,67 @@ impl Drop for ResumeGuard<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_ws() -> (tempfile::TempDir, WorkspaceManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = WorkspaceManager::new(dir.path().join("cfg")).unwrap();
+        ws.create_project(dir.path().join("p1"), None).unwrap();
+        (dir, ws)
+    }
+
+    #[test]
+    fn active_lease_blocks_suspend_close_and_switch() {
+        let (dir, ws) = temp_ws();
+        let other = dir.path().join("p2.duckdb");
+        {
+            // Make p2 exist so open_project has something to switch to.
+            let conn = Connection::open(&other).unwrap();
+            init_schema(&conn).unwrap();
+        }
+
+        let lease = ws.lease_connection().unwrap();
+        assert!(lease.is_tracked());
+        assert_eq!(ws.active_leases(), 1);
+        lease
+            .execute_batch("CREATE TABLE t AS SELECT 1 AS x")
+            .unwrap();
+
+        assert!(matches!(
+            ws.suspend_for_external(|_| ()),
+            Err(EngineError::ProjectBusy(1))
+        ));
+        assert!(!ws.is_suspended());
+        assert!(matches!(
+            ws.close_project(),
+            Err(EngineError::ProjectBusy(1))
+        ));
+        assert!(matches!(
+            ws.open_project(&other),
+            Err(EngineError::ProjectBusy(1))
+        ));
+        assert!(matches!(
+            ws.create_project(dir.path().join("p3"), None),
+            Err(EngineError::ProjectBusy(1))
+        ));
+        assert!(!dir.path().join("p3.duckdb").exists());
+        // The project is still active and usable.
+        assert!(ws.get_active_project().unwrap().path.ends_with("p1.duckdb"));
+        let n: i64 = ws
+            .with_conn(|c| Ok(c.query_row("SELECT count(*) FROM t", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(n, 1);
+
+        drop(lease);
+        assert_eq!(ws.active_leases(), 0);
+        assert!(ws.suspend_for_external(|_| 7).is_ok());
+        ws.open_project(&other).unwrap();
+        ws.close_project().unwrap();
+        assert!(ws.get_active_project().is_none());
+        assert!(matches!(
+            ws.lease_connection(),
+            Err(EngineError::NoActiveProject)
+        ));
+    }
 
     #[test]
     fn normalizes_extension() {

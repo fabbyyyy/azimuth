@@ -769,8 +769,18 @@ pub fn label_format() -> Format {
     Format::new().set_bold()
 }
 
-/// Make a valid, unique Excel sheet name (≤31 chars, no `[]:*?/\`).
+/// Make a valid, unique Excel sheet name (≤31 chars, no `[]:*?/\`, no
+/// control chars, never starting/ending with `'` or a blank).
 pub fn excel_sheet_name(raw: &str, used: &mut HashSet<String>) -> String {
+    // Trim after every truncation: a cut can expose a trailing `'` or space.
+    let finish = |s: String| -> String {
+        let t = s.trim_matches([' ', '\'']);
+        if t.is_empty() {
+            "Sheet".to_string()
+        } else {
+            t.to_string()
+        }
+    };
     let mut base: String = raw
         .chars()
         .map(|c| match c {
@@ -779,19 +789,17 @@ pub fn excel_sheet_name(raw: &str, used: &mut HashSet<String>) -> String {
             c => c,
         })
         .collect();
-    base = base.trim().trim_matches('\'').to_string();
-    if base.is_empty() {
-        base = "Sheet".into();
-    }
+    base = finish(base);
     if base.eq_ignore_ascii_case("history") {
         base.push('_');
     }
     let truncate = |s: &str, n: usize| s.chars().take(n).collect::<String>();
-    let mut candidate = truncate(&base, 31);
+    let mut candidate = finish(truncate(&base, 31));
     let mut i = 2;
     while used.contains(&candidate.to_lowercase()) {
         let suffix = format!("_{i}");
-        candidate = format!("{}{suffix}", truncate(&base, 31 - suffix.chars().count()));
+        let head = finish(truncate(&base, 31 - suffix.chars().count()));
+        candidate = format!("{head}{suffix}");
         i += 1;
     }
     used.insert(candidate.to_lowercase());
@@ -1229,6 +1237,7 @@ pub const PREVIEW_ROWS: usize = 5;
 pub fn inspect_file_headers(
     path: &Path,
     delimiter: Option<char>,
+    sheet: Option<&str>,
 ) -> EngineResult<FileHeaderPreview> {
     let kind = tabular_kind(path)?;
     let sheet_names = if kind == TabularFileKind::Excel {
@@ -1244,7 +1253,7 @@ pub fn inspect_file_headers(
     } else {
         Vec::new()
     };
-    let data = read_tabular_file(path, delimiter, None, Some(PREVIEW_ROWS))?;
+    let data = read_tabular_file(path, delimiter, sheet, Some(PREVIEW_ROWS))?;
     let ncols = data.headers.len();
     Ok(FileHeaderPreview {
         path: path.to_path_buf(),
@@ -1329,5 +1338,26 @@ mod tests {
         let b = excel_sheet_name("a/very:long*sheet?name[that]exceeds thirty-one", &mut used);
         assert!(a.chars().count() <= 31 && b.chars().count() <= 31);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn sheet_names_trim_after_truncation_and_drop_controls() {
+        let mut used = HashSet::new();
+        // Apostrophe lands exactly at char 31 after truncation.
+        let name = format!("{}'abc", "x".repeat(30));
+        assert_eq!(excel_sheet_name(&name, &mut used), "x".repeat(30));
+        assert_eq!(excel_sheet_name(" 'foo' ", &mut used), "foo");
+        assert_eq!(excel_sheet_name("a\tb\nc", &mut used), "a_b_c");
+        assert_eq!(excel_sheet_name("''", &mut used), "Sheet");
+        // Duplicate whose suffixed (29-char) head would end in `'`.
+        let dup = format!("{}'yyy", "z".repeat(28));
+        assert_eq!(
+            excel_sheet_name(&dup, &mut used),
+            format!("{}'yy", "z".repeat(28))
+        );
+        assert_eq!(
+            excel_sheet_name(&dup, &mut used),
+            format!("{}_2", "z".repeat(28))
+        );
     }
 }

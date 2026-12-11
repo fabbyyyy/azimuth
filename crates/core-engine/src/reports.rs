@@ -753,7 +753,10 @@ pub fn export_report(
         match format {
             SqlExportFormat::Json => {
                 let f = std::fs::File::create(output_path).map_err(|e| EngineError::io(output_path, e))?;
-                serde_json::to_writer_pretty(std::io::BufWriter::new(f), &run)?;
+                let mut bw = std::io::BufWriter::new(f);
+                serde_json::to_writer_pretty(&mut bw, &run)?;
+                // Flush explicitly: `BufWriter::drop` swallows write errors.
+                std::io::Write::flush(&mut bw).map_err(|e| EngineError::io(output_path, e))?;
             }
             SqlExportFormat::Csv => {
                 let mut w = csv_file_writer(output_path)?;

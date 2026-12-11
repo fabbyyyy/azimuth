@@ -3,8 +3,8 @@
 mod common;
 
 use azimuth_parsers::{
-    expand_inputs, new_cancel_token, MemorySink, OutputConfig, ParseRequest, ParserError,
-    ParserRegistry, SourceOptions, VendorFormat,
+    expand_inputs, expand_inputs_cancellable, new_cancel_token, MemorySink, OutputConfig,
+    ParseRequest, ParserError, ParserRegistry, SourceOptions, VendorFormat,
 };
 use common::*;
 
@@ -200,6 +200,94 @@ fn archive_depth_is_bounded() {
     assert!(!set.warnings.is_empty());
     let set = expand_inputs(&[path], &SourceOptions::default()).unwrap();
     assert_eq!(set.len(), 1);
+}
+
+#[test]
+fn spreadsheet_leaves_do_not_count_as_archive_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    // A real (tiny) xlsx inside a zip, plus a nested zip next to it.
+    let xlsx_path = dir.path().join("src.xlsx");
+    let mut wb = rust_xlsxwriter::Workbook::new();
+    wb.add_worksheet().write_string(0, 0, "CI").unwrap();
+    wb.save(&xlsx_path).unwrap();
+    let xlsx = std::fs::read(&xlsx_path).unwrap();
+    let nested = zip_bytes(&[("bulkcm.xml", BULKCM.as_bytes().to_vec())]);
+    let gz_xlsx = gzip_bytes(&xlsx);
+    let outer = write_zip(
+        &dir.path().join("outer.zip"),
+        &[
+            ("cells.xlsx", xlsx),
+            ("cells2.xlsx.gz", gz_xlsx),
+            ("inner.zip", nested),
+        ],
+    );
+    let opts = SourceOptions {
+        max_archive_depth: 0,
+        ..Default::default()
+    };
+    let set = expand_inputs(&[outer], &opts).unwrap();
+    let names: Vec<String> = set
+        .sources
+        .iter()
+        .map(|s| s.logical_name().to_string())
+        .collect();
+    assert!(names.contains(&"cells.xlsx".to_string()), "{names:?}");
+    assert!(names.contains(&"cells2.xlsx".to_string()), "{names:?}");
+    // The real nested archive is still bounded.
+    assert!(!names.iter().any(|n| n == "bulkcm.xml"), "{names:?}");
+    assert!(
+        set.warnings.iter().any(|w| w.contains("inner.zip")),
+        "{:?}",
+        set.warnings
+    );
+}
+
+#[test]
+fn expansion_stops_when_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let z = write_zip(
+        &dir.path().join("a.zip"),
+        &[("a.xml", BULKCM.as_bytes().to_vec())],
+    );
+    let sz = write_7z(
+        &dir.path().join("b.7z"),
+        &[("b.xml", PM_INDEXED.as_bytes().to_vec())],
+    );
+    let cancel = new_cancel_token();
+    assert!(expand_inputs_cancellable(
+        &[z.clone(), sz.clone()],
+        &SourceOptions::default(),
+        Some(&cancel)
+    )
+    .is_ok());
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    for input in [z.clone(), sz] {
+        let err = expand_inputs_cancellable(&[input], &SourceOptions::default(), Some(&cancel))
+            .unwrap_err();
+        assert!(matches!(err, ParserError::Cancelled), "{err}");
+    }
+    // The registry threads the token into expansion.
+    let reg = ParserRegistry::new();
+    let mut sink = MemorySink::new();
+    let err = reg
+        .parse_with_sink(&ParseRequest::new(vec![z]), &mut sink, &|_| {}, &cancel)
+        .unwrap_err();
+    assert!(err.is_cancelled(), "{err}");
+}
+
+#[test]
+fn hidden_7z_entries_are_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let sz = write_7z(
+        &dir.path().join("pm.7z"),
+        &[
+            (".hidden.xml", vec![b'x'; 512]),
+            ("A.xml", PM_INDEXED.as_bytes().to_vec()),
+        ],
+    );
+    let set = expand_inputs(&[sz], &SourceOptions::default()).unwrap();
+    assert_eq!(set.len(), 1);
+    assert_eq!(set.sources[0].logical_name(), "A.xml");
 }
 
 #[test]

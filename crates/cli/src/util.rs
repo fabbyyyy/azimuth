@@ -113,14 +113,16 @@ impl ProgressLine {
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
         let msg = p.message.clone().unwrap_or(file);
-        let mut line = format!(
-            "{:>5.1}%  {:<10} {:>10} rows  {}",
-            p.percent(),
-            format!("{:?}", p.phase).to_lowercase(),
-            p.rows_emitted,
-            msg
+        let line = truncate_chars(
+            &format!(
+                "{:>5.1}%  {:<10} {:>10} rows  {}",
+                p.percent(),
+                format!("{:?}", p.phase).to_lowercase(),
+                p.rows_emitted,
+                msg
+            ),
+            110,
         );
-        line.truncate(110);
         let mut err = std::io::stderr().lock();
         let _ = write!(err, "\r\x1b[2K{line}");
         let _ = err.flush();
@@ -238,9 +240,28 @@ pub fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
+/// Keep at most `max` characters, always cutting on a char boundary (a byte
+/// `String::truncate` panics on multi-byte UTF-8 file names).
+fn truncate_chars(line: &str, max: usize) -> String {
+    line.chars().take(max).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_line_truncates_on_char_boundaries() {
+        // 108 ASCII bytes, then multi-byte chars straddling byte 110.
+        let line = format!("{}ééé日本語", "x".repeat(108));
+        let out = truncate_chars(&line, 110);
+        assert_eq!(out.chars().count(), 110);
+        assert!(out.ends_with("éé"));
+        // Wholly multi-byte input never panics.
+        let wide = "日".repeat(200);
+        assert_eq!(truncate_chars(&wide, 110).chars().count(), 110);
+        assert_eq!(truncate_chars("short", 110), "short");
+    }
 
     #[test]
     fn delimiters() {

@@ -396,7 +396,7 @@ fn kml_and_kmz_generation() {
     assert!(xml.contains("<name>Test &lt;Doc&gt;</name>"));
     assert!(xml.contains("<name>Esc&lt;&amp;&gt;&quot;cell]]&gt;</name>"));
     // Default technology colours (LTE red, translucent fill).
-    assert!(xml.contains("<Style id=\"st_LTE\">"));
+    assert!(xml.contains("<Style id=\"st_cat_LTE\">"));
     assert!(xml.contains("<color>ff3539e5</color>"));
     assert!(xml.contains("<color>8c3539e5</color>"));
     assert!(xml.contains("<description><![CDATA[<table"));
@@ -433,7 +433,7 @@ fn kml_and_kmz_generation() {
     let (placemarks, folders, _) = assert_well_formed(&inner);
     assert_eq!(placemarks, 5);
     assert_eq!(folders, 6);
-    assert!(inner.contains("<Style id=\"st_B7\">"));
+    assert!(inner.contains("<Style id=\"st_cat_B7\">"));
     assert!(inner.contains("<color>ff00ff00</color>"));
     assert!(!inner.contains("<name>Sites</name>"));
 

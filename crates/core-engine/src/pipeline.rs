@@ -35,7 +35,7 @@ use crate::sql_util::{
     dedupe_headers, quote_ident, quote_literal, quote_path, sanitize_table_name, table_columns,
     table_exists, validate_table_name,
 };
-use crate::workspace::WorkspaceManager;
+use crate::workspace::{ConnectionLease, WorkspaceManager};
 
 /// Rows buffered per MO before they are appended to DuckDB.
 pub const DEFAULT_BATCH_ROWS: usize = 4096;
@@ -56,6 +56,11 @@ pub struct LoadedTable {
 /// Shared view of the tables loaded by a [`DuckDbRowSink`]; stays readable
 /// after the sink was moved into a [`TeeSink`].
 pub type LoadedTables = Arc<Mutex<Vec<LoadedTable>>>;
+
+/// Receives the sink's pinned connection when the sink is dropped, so
+/// post-load steps (vendor backfill, Parquet export) run on the very same
+/// connection before the workspace lease is released.
+pub type ConnectionSlot = Arc<Mutex<Option<ConnectionLease>>>;
 
 /// Options for [`DuckDbRowSink`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +111,9 @@ struct TableState {
 /// that is committed by [`RowSink::finish`] and rolled back if the sink is
 /// dropped before (error or cancellation).
 pub struct DuckDbRowSink {
-    conn: Connection,
+    /// `Some` until the sink is dropped (then moved into `slot`).
+    conn: Option<ConnectionLease>,
+    slot: ConnectionSlot,
     options: DuckDbSinkOptions,
     tables: Vec<TableState>,
     index: HashMap<String, usize>,
@@ -124,6 +131,10 @@ impl DuckDbRowSink {
     /// Create a sink writing through `conn` (typically a `try_clone` of the
     /// project connection, or an in-memory scratch database).
     pub fn new(conn: Connection, options: DuckDbSinkOptions) -> Self {
+        Self::with_lease(ConnectionLease::untracked(conn), options)
+    }
+
+    fn with_lease(conn: ConnectionLease, options: DuckDbSinkOptions) -> Self {
         let options = DuckDbSinkOptions {
             batch_rows: options.batch_rows.max(1),
             snapshot_tag: options
@@ -133,7 +144,8 @@ impl DuckDbRowSink {
             ..options
         };
         Self {
-            conn,
+            conn: Some(conn),
+            slot: Arc::new(Mutex::new(None)),
             options,
             tables: Vec::new(),
             index: HashMap::new(),
@@ -144,10 +156,23 @@ impl DuckDbRowSink {
         }
     }
 
-    /// Sink writing into the active project of `ws` (on a cloned connection).
+    /// Sink writing into the active project of `ws` on a leased (pinned)
+    /// connection. The workspace refuses to close / switch / suspend the
+    /// project until the lease is released; take it back with
+    /// [`DuckDbRowSink::connection_slot`] after dropping the sink.
     pub fn for_workspace(ws: &WorkspaceManager, options: DuckDbSinkOptions) -> EngineResult<Self> {
-        let conn = ws.with_conn(|c| Ok(c.try_clone()?))?;
-        Ok(Self::new(conn, options))
+        Ok(Self::with_lease(ws.lease_connection()?, options))
+    }
+
+    /// Slot that receives this sink's connection (lease) when it is dropped.
+    pub fn connection_slot(&self) -> ConnectionSlot {
+        self.slot.clone()
+    }
+
+    fn conn(&self) -> &Connection {
+        self.conn
+            .as_ref()
+            .expect("connection is present until drop")
     }
 
     /// Handle to the loaded-table list (filled by [`RowSink::finish`]).
@@ -157,7 +182,7 @@ impl DuckDbRowSink {
 
     fn begin(&mut self) -> Result<(), ParserError> {
         if !self.in_tx {
-            self.conn
+            self.conn()
                 .execute_batch("BEGIN TRANSACTION")
                 .map_err(out_err)?;
             self.in_tx = true;
@@ -185,6 +210,8 @@ impl DuckDbRowSink {
         let refs: Vec<&str> = t.target_columns.iter().map(String::as_str).collect();
         let mut app = self
             .conn
+            .as_ref()
+            .expect("connection is present until drop")
             .appender_with_columns(&t.table_name, &refs)
             .map_err(out_err)?;
         let width = t.width;
@@ -218,14 +245,14 @@ impl RowSink for DuckDbRowSink {
         self.begin()?;
         let table_name = self.allocate_name(mo_name)?;
         let cols = dedupe_headers(columns.to_vec());
-        let exists = table_exists(&self.conn, &table_name).map_err(out_err)?;
+        let exists = table_exists(self.conn(), &table_name).map_err(out_err)?;
         let replaced = self.options.overwrite || !exists;
         if replaced {
             let defs: Vec<String> = cols
                 .iter()
                 .map(|c| format!("{} VARCHAR", quote_ident(c)))
                 .collect();
-            self.conn
+            self.conn()
                 .execute_batch(&format!(
                     "CREATE OR REPLACE TABLE {} ({})",
                     quote_ident(&table_name),
@@ -233,14 +260,14 @@ impl RowSink for DuckDbRowSink {
                 ))
                 .map_err(out_err)?;
         } else {
-            let existing: HashSet<String> = table_columns(&self.conn, &table_name)
+            let existing: HashSet<String> = table_columns(self.conn(), &table_name)
                 .map_err(out_err)?
                 .into_iter()
                 .map(|c| c.name.to_lowercase())
                 .collect();
             for c in &cols {
                 if !existing.contains(&c.to_lowercase()) {
-                    self.conn
+                    self.conn()
                         .execute_batch(&format!(
                             "ALTER TABLE {} ADD COLUMN {} VARCHAR",
                             quote_ident(&table_name),
@@ -250,7 +277,7 @@ impl RowSink for DuckDbRowSink {
                 }
             }
         }
-        let table_cols = table_columns(&self.conn, &table_name).map_err(out_err)?;
+        let table_cols = table_columns(self.conn(), &table_name).map_err(out_err)?;
         let target_columns = cols
             .iter()
             .map(|c| {
@@ -305,7 +332,7 @@ impl RowSink for DuckDbRowSink {
         if self.options.register_datasets {
             for t in &self.tables {
                 register_dataset(
-                    &self.conn,
+                    self.conn(),
                     &t.table_name,
                     &t.mo_name,
                     self.options.vendor.as_deref(),
@@ -317,7 +344,7 @@ impl RowSink for DuckDbRowSink {
             }
         }
         if self.in_tx {
-            self.conn.execute_batch("COMMIT").map_err(out_err)?;
+            self.conn().execute_batch("COMMIT").map_err(out_err)?;
             self.in_tx = false;
         }
         self.finished = true;
@@ -339,11 +366,15 @@ impl RowSink for DuckDbRowSink {
 
 impl Drop for DuckDbRowSink {
     fn drop(&mut self) {
+        let Some(conn) = self.conn.take() else {
+            return;
+        };
         if self.in_tx {
-            if let Err(e) = self.conn.execute_batch("ROLLBACK") {
+            if let Err(e) = conn.execute_batch("ROLLBACK") {
                 tracing::warn!("rolling back unfinished DuckDB load failed: {e}");
             }
         }
+        *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(conn);
     }
 }
 
@@ -400,9 +431,17 @@ fn attach_tables(summary: &mut ParseSummary, loaded: &LoadedTables) -> Vec<Loade
     loaded
 }
 
+/// Take back the pinned connection a dropped [`DuckDbRowSink`] left in its slot.
+fn take_lease(slot: &ConnectionSlot) -> EngineResult<ConnectionLease> {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .ok_or_else(|| EngineError::Other("DuckDB sink connection was not released".into()))
+}
+
 /// Record the detected vendor for datasets registered while the vendor was `Auto`.
 fn backfill_vendor(
-    ws: &WorkspaceManager,
+    conn: &Connection,
     request: &ParseRequest,
     summary: &ParseSummary,
     loaded: &[LoadedTable],
@@ -413,15 +452,13 @@ fn backfill_vendor(
     let Some(vendor) = vendor_name(summary.vendor) else {
         return Ok(());
     };
-    ws.with_conn(|conn| {
-        let mut stmt = conn.prepare(
-            "UPDATE _azimuth_datasets SET vendor = ? WHERE table_name = ? AND vendor IS NULL",
-        )?;
-        for t in loaded {
-            stmt.execute(params![vendor, t.table_name])?;
-        }
-        Ok(())
-    })
+    let mut stmt = conn.prepare(
+        "UPDATE _azimuth_datasets SET vendor = ? WHERE table_name = ? AND vendor IS NULL",
+    )?;
+    for t in loaded {
+        stmt.execute(params![vendor, t.table_name])?;
+    }
+    Ok(())
 }
 
 /// Unique (case-insensitive) Parquet file name for an MO.
@@ -489,7 +526,8 @@ fn export_parquet(
 
 /// Scratch in-memory DuckDB whose spill files go to a private temp directory.
 struct ScratchDb {
-    conn: Connection,
+    /// `Some` until drop; closed before the spill directory is removed.
+    conn: Option<Connection>,
     spill: PathBuf,
 }
 
@@ -501,12 +539,23 @@ impl ScratchDb {
             "SET temp_directory = {}",
             quote_literal(&spill.to_string_lossy())
         ))?;
-        Ok(Self { conn, spill })
+        Ok(Self {
+            conn: Some(conn),
+            spill,
+        })
+    }
+
+    fn conn(&self) -> &Connection {
+        self.conn
+            .as_ref()
+            .expect("scratch connection is present until drop")
     }
 }
 
 impl Drop for ScratchDb {
     fn drop(&mut self) {
+        // Close DuckDB first so it releases (and stops writing) spill files.
+        drop(self.conn.take());
         let _ = std::fs::remove_dir_all(&self.spill);
     }
 }
@@ -553,10 +602,12 @@ pub fn parse_and_ingest(
             let ws = require_project(ws)?;
             let mut sink = DuckDbRowSink::for_workspace(ws, sink_options(request, true))?;
             let loaded = sink.loaded_tables();
+            let slot = sink.connection_slot();
             let mut summary = registry.parse_with_sink(request, &mut sink, progress, cancel)?;
             drop(sink);
+            let lease = take_lease(&slot)?;
             let tables = attach_tables(&mut summary, &loaded);
-            backfill_vendor(ws, request, &summary, &tables)?;
+            backfill_vendor(&lease, request, &summary, &tables)?;
             Ok(summary)
         }
         OutputFormat::CsvAndDuckDb => {
@@ -565,18 +616,20 @@ pub fn parse_and_ingest(
             let files = FileOutputSink::new(dir, &request.output)?;
             let db = DuckDbRowSink::for_workspace(ws, sink_options(request, true))?;
             let loaded = db.loaded_tables();
+            let slot = db.connection_slot();
             let mut tee = TeeSink::new(vec![Box::new(files), Box::new(db)]);
             let mut summary = registry.parse_with_sink(request, &mut tee, progress, cancel)?;
             drop(tee);
+            let lease = take_lease(&slot)?;
             let tables = attach_tables(&mut summary, &loaded);
-            backfill_vendor(ws, request, &summary, &tables)?;
+            backfill_vendor(&lease, request, &summary, &tables)?;
             Ok(summary)
         }
         OutputFormat::Parquet => {
             let dir = require_output_dir(request)?.to_path_buf();
             let scratch = ScratchDb::open()?;
             let mut sink =
-                DuckDbRowSink::new(scratch.conn.try_clone()?, sink_options(request, false));
+                DuckDbRowSink::new(scratch.conn().try_clone()?, sink_options(request, false));
             let loaded = sink.loaded_tables();
             let mut summary = registry.parse_with_sink(request, &mut sink, progress, cancel)?;
             drop(sink);
@@ -586,7 +639,7 @@ pub fn parse_and_ingest(
                 mo.table_name = None;
             }
             export_parquet(
-                &scratch.conn,
+                scratch.conn(),
                 request,
                 &dir,
                 &tables,
@@ -608,13 +661,24 @@ pub fn parse_and_ingest(
             let ws = require_project(ws)?;
             let mut sink = DuckDbRowSink::for_workspace(ws, sink_options(request, true))?;
             let loaded = sink.loaded_tables();
+            let slot = sink.connection_slot();
             let mut summary = registry.parse_with_sink(request, &mut sink, progress, cancel)?;
             drop(sink);
+            // Backfill + export on the same pinned connection that committed;
+            // the lease is released only once both are done.
+            let lease = take_lease(&slot)?;
             let tables = attach_tables(&mut summary, &loaded);
-            backfill_vendor(ws, request, &summary, &tables)?;
-            ws.with_conn(|conn| {
-                export_parquet(conn, request, &dir, &tables, &mut summary, progress, cancel)
-            })?;
+            backfill_vendor(&lease, request, &summary, &tables)?;
+            export_parquet(
+                &lease,
+                request,
+                &dir,
+                &tables,
+                &mut summary,
+                progress,
+                cancel,
+            )?;
+            drop(lease);
             summary.finished_at = chrono::Utc::now();
             let n = summary
                 .mos
@@ -699,6 +763,61 @@ mod tests {
             .query_row("SELECT count(*) FROM \"Cell\"", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 5);
+    }
+
+    #[test]
+    fn workspace_sink_holds_lease_until_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = WorkspaceManager::new(dir.path().join("cfg")).unwrap();
+        ws.create_project(dir.path().join("proj"), None).unwrap();
+        let mut sink = DuckDbRowSink::for_workspace(&ws, DuckDbSinkOptions::default()).unwrap();
+        let slot = sink.connection_slot();
+        sink.register_mo("Cell", &["a".into()]).unwrap();
+        sink.write_row("Cell", &[Some("1".into())]).unwrap();
+        sink.finish().unwrap();
+        assert_eq!(ws.active_leases(), 1);
+        assert!(matches!(
+            ws.close_project(),
+            Err(EngineError::ProjectBusy(_))
+        ));
+        drop(sink);
+        // Still pinned: the lease moved into the slot for post-load steps.
+        assert_eq!(ws.active_leases(), 1);
+        assert!(ws.suspend_for_external(|_| ()).is_err());
+        let lease = take_lease(&slot).unwrap();
+        let n: i64 = lease
+            .query_row("SELECT count(*) FROM \"Cell\"", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+        drop(lease);
+        assert_eq!(ws.active_leases(), 0);
+        assert!(ws.suspend_for_external(|_| ()).is_ok());
+        ws.close_project().unwrap();
+    }
+
+    #[test]
+    fn failed_sink_releases_lease_and_rolls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = WorkspaceManager::new(dir.path().join("cfg")).unwrap();
+        ws.create_project(dir.path().join("proj"), None).unwrap();
+        {
+            let mut sink = DuckDbRowSink::for_workspace(&ws, DuckDbSinkOptions::default()).unwrap();
+            sink.register_mo("Cell", &["a".into()]).unwrap();
+            // Dropped without finish (as on error): slot dropped with it.
+        }
+        assert_eq!(ws.active_leases(), 0);
+        assert!(!ws.with_conn(|c| table_exists(c, "Cell")).unwrap());
+        ws.close_project().unwrap();
+    }
+
+    #[test]
+    fn scratch_db_removes_spill_dir_after_closing() {
+        let scratch = ScratchDb::open().unwrap();
+        let spill = scratch.spill.clone();
+        std::fs::create_dir_all(&spill).unwrap();
+        std::fs::write(spill.join("x.tmp"), b"x").unwrap();
+        drop(scratch);
+        assert!(!spill.exists());
     }
 
     #[test]
