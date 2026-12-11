@@ -45,8 +45,8 @@ import {
   Select,
   Spinner,
   Stat,
+  SegmentedTabs,
   Switch,
-  Tabs,
   type RadioCardOption,
 } from "@/components/ui/controls";
 import { Modal } from "@/components/ui/Modal";
@@ -228,19 +228,22 @@ export function ParseView() {
   return (
     <ModuleLayout
       module={MODULE_BY_ID.parse}
-      tabs={
-        <Tabs
+      actions={
+        <SegmentedTabs
+          size="sm"
+          idBase="parse"
+          aria-label="Parse mode"
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "dumps", label: "Parse Network Dumps", icon: FileInput },
-            { value: "import", label: "Direct Import (CSV/Parquet)", icon: Upload },
-            { value: "datasets", label: "Loaded Datasets", icon: Layers, badge: app.project ? datasetCount ?? undefined : undefined },
+            { value: "dumps", label: "Parse Dumps", icon: FileInput, title: "Parse network dumps" },
+            { value: "import", label: "Direct Import", icon: Upload, title: "Direct import (CSV / Parquet)" },
+            { value: "datasets", label: "Datasets", icon: Layers, title: "Loaded datasets", count: app.project ? datasetCount : null },
           ]}
         />
       }
     >
-      <div className="h-full overflow-y-auto">
+      <div role="tabpanel" id={`parse-panel-${tab}`} aria-labelledby={`parse-tab-${tab}`} className="h-full overflow-y-auto">
         {tab === "dumps" && <ParseDumps onDatasetsChanged={refreshCount} />}
         {tab === "import" && <DirectImport onDatasetsChanged={refreshCount} />}
         {tab === "datasets" && <DatasetsTab onCount={setDatasetCount} />}

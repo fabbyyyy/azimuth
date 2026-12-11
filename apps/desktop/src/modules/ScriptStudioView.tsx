@@ -251,7 +251,7 @@ export function ScriptStudioView() {
   };
 
   return (
-    <ModuleLayout module={MODULE_BY_ID.scripts} compact>
+    <ModuleLayout module={MODULE_BY_ID.scripts}>
       <div className="flex h-full min-h-0 flex-col">
         {/* Toolbar · row 1: runtime, template, run */}
         <div role="toolbar" aria-label="Script runtime" className="flex flex-wrap items-center gap-2 border-b border-line-subtle bg-surface px-5 py-2">

@@ -14,6 +14,11 @@ interface Props {
   animated?: boolean;
   /** Preset panel width; `className` can still override it. */
   size?: ModalSize;
+  /**
+   * Bare panel shell: no padding and a horizontal flex container, so the content
+   * can supply its own panes and header instead of the default stacked layout.
+   */
+  frameless?: boolean;
 }
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
@@ -48,6 +53,7 @@ export function Modal({
   describedBy,
   animated = true,
   size,
+  frameless = false,
 }: Props) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -148,7 +154,13 @@ export function Modal({
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         tabIndex={-1}
-        className={cn("modal-panel outline-none", size && SIZE_CLASS[size], className)}
+        data-frameless={frameless ? "" : undefined}
+        className={cn(
+          "modal-panel outline-none",
+          frameless && "flex overflow-hidden p-0",
+          size && SIZE_CLASS[size],
+          className,
+        )}
       >
         {children}
       </div>

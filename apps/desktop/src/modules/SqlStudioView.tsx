@@ -113,7 +113,6 @@ export function SqlStudioView() {
   return (
     <ModuleLayout
       module={MODULE_BY_ID.sql}
-      compact
       requireProject
       projectWhat="SQL Studio"
       actions={

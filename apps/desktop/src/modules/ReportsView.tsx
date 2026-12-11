@@ -83,7 +83,7 @@ const newWidgetId = () => `w_${Math.random().toString(36).slice(2, 8)}`;
 
 export function ReportsView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.reports} compact requireProject projectWhat="reports and dashboards">
+    <ModuleLayout module={MODULE_BY_ID.reports} requireProject projectWhat="reports and dashboards">
       <Reports />
     </ModuleLayout>
   );

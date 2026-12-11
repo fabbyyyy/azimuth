@@ -64,7 +64,7 @@ export function Sidebar({ active, collapsed, onSelect, onOpenSettings, settingsO
         {GROUPS.map((group, groupIndex) => (
           <div key={group} className="mb-3" role="group" aria-label={group}>
             {!collapsed ? (
-              <div className="mb-1 px-2.5 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">{group}</div>
+              <div className="mb-1 px-2.5 text-[11.5px] font-medium text-muted">{group}</div>
             ) : (
               groupIndex > 0 && <div aria-hidden className="mx-auto mb-2 h-px w-5 bg-line" />
             )}

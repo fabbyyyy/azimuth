@@ -63,7 +63,7 @@ const EMPTY_ENTRY: TelecomLibEntry = {
 
 export function TelecomLibView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.telecomlib} requireProject projectWhat="the parameter library" compact>
+    <ModuleLayout module={MODULE_BY_ID.telecomlib} requireProject projectWhat="the parameter library">
       <TelecomLib />
     </ModuleLayout>
   );

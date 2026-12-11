@@ -233,7 +233,7 @@ export function CommandPalette({ open, onClose, commands }: Props) {
             <div key={section.group} role="group" aria-labelledby={headerId}>
               <div
                 id={headerId}
-                className="px-2.5 pt-2.5 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase"
+                className="px-2.5 pt-2.5 pb-1 text-[11.5px] font-medium text-muted"
               >
                 {section.group}
               </div>

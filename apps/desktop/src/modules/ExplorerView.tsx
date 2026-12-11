@@ -58,7 +58,7 @@ const PAGE_SIZES = [100, 250, 500, 1000];
 
 export function ExplorerView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.explorer} compact requireProject projectWhat="the Data Explorer">
+    <ModuleLayout module={MODULE_BY_ID.explorer} requireProject projectWhat="the Data Explorer">
       <Explorer />
     </ModuleLayout>
   );

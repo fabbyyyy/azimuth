@@ -476,7 +476,7 @@
     color: var(--text-primary);
   }
   .btn-ghost:active:not(:disabled),
-  .btn-ghost[aria-expanded="true"],
+  .btn-ghost[aria-expanded="true"]:not([data-plain]),
   .btn-ghost[aria-pressed="true"] {
     background-color: var(--bg-active);
     color: var(--text-primary);

@@ -3,28 +3,15 @@ import type { ReactNode } from "react";
 import { useApp } from "@/lib/appContext";
 import type { ModuleDef } from "@/lib/modules";
 import { inTauri } from "@/lib/tauri";
-import { cn } from "@/lib/utils";
 import { Button } from "./ui/Button";
 import { Banner, EmptyState } from "./ui/controls";
 
-export function ModuleHeader({
-  module,
-  actions,
-  compact,
-}: {
-  module: ModuleDef;
-  actions?: ReactNode;
-  compact?: boolean;
-}) {
+/** Uniform 48px module title band; view-level mode switchers live in `actions`. */
+export function ModuleHeader({ module, actions }: { module: ModuleDef; actions?: ReactNode }) {
   return (
-    <div
-      className={cn(
-        "flex shrink-0 items-center gap-3 border-b border-line-subtle px-6",
-        compact ? "min-h-12 py-2" : "min-h-14 py-3",
-      )}
-    >
-      <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.011em] text-fg">{module.label}</h1>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    <div className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-surface px-6">
+      <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold tracking-[-0.011em] text-fg">{module.label}</h1>
+      {actions && <div className="flex min-w-0 shrink-0 items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -70,7 +57,6 @@ export function ModuleLayout({
   children,
   requireProject,
   projectWhat,
-  compact,
 }: {
   module: ModuleDef;
   actions?: ReactNode;
@@ -78,14 +64,12 @@ export function ModuleLayout({
   children: ReactNode;
   requireProject?: boolean;
   projectWhat?: string;
-  /** Single-row header for dense, tool-like modules. */
-  compact?: boolean;
 }) {
   const app = useApp();
   const blocked = requireProject && !app.project;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ModuleHeader module={module} actions={blocked ? undefined : actions} compact={compact} />
+      <ModuleHeader module={module} actions={blocked ? undefined : actions} />
       {!inTauri() && <BrowserPreviewBanner className="mx-6 mt-3" />}
       {blocked ? (
         <div className="flex flex-1 items-center justify-center">

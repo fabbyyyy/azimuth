@@ -137,7 +137,7 @@ function styleFor(basemap: Basemap, isDark: boolean): StyleSpec {
 
 export function GisView() {
   return (
-    <ModuleLayout module={MODULE_BY_ID.gis} compact>
+    <ModuleLayout module={MODULE_BY_ID.gis}>
       <Gis />
     </ModuleLayout>
   );

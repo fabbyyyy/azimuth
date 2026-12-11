@@ -39,8 +39,8 @@ export function TopBar({
     <header
       data-tauri-drag-region
       className={cn(
-        "flex h-11 shrink-0 items-center gap-2 border-b border-line-subtle bg-sidebar select-none",
-        macInset ? "pl-[78px]" : "pl-2",
+        "flex h-[52px] shrink-0 items-center gap-2 border-b border-line-subtle bg-sidebar select-none",
+        macInset ? "pl-[86px]" : "pl-3",
         windowControls ? "pr-0" : "pr-3",
       )}
     >
@@ -49,23 +49,16 @@ export function TopBar({
         aria-expanded={!sidebarCollapsed}
         aria-keyshortcuts={modKey === "⌘" ? "Meta+B" : "Control+B"}
         onClick={onToggleSidebar}
+        data-plain=""
         static
         className="text-muted hover:text-fg"
       >
         {sidebarCollapsed ? <PanelLeft aria-hidden className="size-4" /> : <PanelLeftClose aria-hidden className="size-4" />}
       </IconButton>
 
-      <div data-tauri-drag-region className="flex shrink-0 items-center gap-2 pr-1">
-        <span
-          data-tauri-drag-region
-          className="relative size-[22px] shrink-0 overflow-hidden rounded-[6px] after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:shadow-[inset_0_0_0_1px_rgb(0_0_0/0.1)] dark:after:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.1)]"
-        >
-          <img data-tauri-drag-region src="/azimuth.png" alt="" className="size-full" draggable={false} />
-        </span>
-        <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
-          Azimuth
-        </span>
-      </div>
+      <span data-tauri-drag-region className="shrink-0 pr-1 pl-0.5 text-[13.5px] font-semibold tracking-[-0.015em] text-fg">
+        Azimuth
+      </span>
 
       <div data-tauri-drag-region aria-hidden className="mx-1 h-4 w-px bg-line" />
 
@@ -108,12 +101,14 @@ export function TopBar({
         )}
       </nav>
 
+      <div data-tauri-drag-region className="min-w-4 flex-1" />
+
       <button
         type="button"
         onClick={onOpenPalette}
         aria-haspopup="dialog"
         aria-keyshortcuts={modKey === "⌘" ? "Meta+K" : "Control+K"}
-        className="mx-auto flex h-7 w-full max-w-[400px] min-w-[180px] items-center gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-[12.5px] text-faint shadow-control transition-[border-color,color] duration-[120ms] hover:border-line-strong hover:text-muted dark:bg-field"
+        className="flex h-8 w-[260px] shrink-0 items-center gap-2 rounded-[var(--radius-control)] border border-line bg-surface px-2.5 text-[12.5px] text-faint shadow-control transition-[border-color,color] duration-[120ms] hover:border-line-strong hover:text-muted dark:bg-field"
       >
         <Search aria-hidden className="size-3.5 shrink-0" />
         <span className="truncate">Search modules and actions…</span>
@@ -141,7 +136,7 @@ export function TopBar({
 }
 
 const controlClass =
-  "flex h-11 w-11 items-center justify-center text-muted outline-offset-[-2px] transition-colors duration-[120ms]";
+  "flex h-[52px] w-11 items-center justify-center text-muted outline-offset-[-2px] transition-colors duration-[120ms]";
 
 function WindowControls() {
   const [maximized, setMaximized] = useState(false);

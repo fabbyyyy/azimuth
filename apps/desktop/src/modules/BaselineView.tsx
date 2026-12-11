@@ -83,19 +83,18 @@ export function BaselineView() {
       module={MODULE_BY_ID.baseline}
       requireProject
       projectWhat="baseline rules and audits"
-      tabs={
-        <div className="flex shrink-0 items-center border-b border-line-subtle px-6 py-2">
-          <SegmentedTabs
-            idBase="baseline"
-            aria-label="Baseline mode"
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { value: "audit", label: "Baseline Audit", icon: ShieldCheck },
-              { value: "diff", label: "Snapshot Diff (A vs B)", icon: GitCompareArrows },
-            ]}
-          />
-        </div>
+      actions={
+        <SegmentedTabs
+          size="sm"
+          idBase="baseline"
+          aria-label="Baseline mode"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: "audit", label: "Baseline Audit", icon: ShieldCheck },
+            { value: "diff", label: "Snapshot Diff", icon: GitCompareArrows, title: "Snapshot diff (A vs B)" },
+          ]}
+        />
       }
     >
       <div id={`baseline-panel-${tab}`} role="tabpanel" aria-labelledby={`baseline-tab-${tab}`} className="h-full min-h-0">

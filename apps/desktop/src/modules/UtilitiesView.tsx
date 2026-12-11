@@ -33,19 +33,18 @@ export function UtilitiesView() {
   return (
     <ModuleLayout
       module={MODULE_BY_ID.utilities}
-      tabs={
-        <div className="flex shrink-0 items-center border-b border-line-subtle px-6 py-2">
-          <SegmentedTabs
-            idBase="utilities"
-            aria-label="Utility"
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { value: "kml", label: "KML / KMZ Generator", icon: Globe2 },
-              { value: "excel", label: "CSV → Excel Combiner", icon: Merge },
-            ]}
-          />
-        </div>
+      actions={
+        <SegmentedTabs
+          size="sm"
+          idBase="utilities"
+          aria-label="Utility"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: "kml", label: "KML / KMZ Generator", icon: Globe2 },
+            { value: "excel", label: "CSV → Excel Combiner", icon: Merge },
+          ]}
+        />
       }
     >
       <div
