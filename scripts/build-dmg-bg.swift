@@ -176,7 +176,7 @@ func render(scale: CGFloat, to url: URL) {
     ctx.scaleBy(x: 1, y: -1)
     let drawPoint = NSPoint(
         x: pairCenterX - textSize.width / 2,
-        y: 38 // 38pt from bottom edge
+        y: 66 // 66pt from bottom edge so it stays clear even if Finder's Path Bar is visible
     )
     str.draw(at: drawPoint)
     ctx.restoreGState()

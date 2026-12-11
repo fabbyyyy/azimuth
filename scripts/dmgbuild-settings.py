@@ -29,8 +29,8 @@ icon = str(ROOT / "apps/desktop/src-tauri/icons/icon.icns")
 # Retina (1x + 2x) multi-resolution TIFF background
 background = str(ROOT / "assets/dmg-background.tiff")
 
-# Window geometry & chrome (matches 660x400 logical background)
-window_rect = ((220, 140), (660, 400))
+# Window geometry & chrome (660x400 content + 28px macOS titlebar)
+window_rect = ((220, 140), (660, 428))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
@@ -49,6 +49,6 @@ text_size = 13
 icon_size = 112
 
 icon_locations = {
-    app_name: (165, 174),
-    "Applications": (415, 174),
+    app_name: (165, 182),
+    "Applications": (415, 182),
 }
