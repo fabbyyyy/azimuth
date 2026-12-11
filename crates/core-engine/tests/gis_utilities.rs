@@ -261,7 +261,10 @@ fn load_sectors_from_xlsx_and_sql_and_layers() {
         },
     )
     .unwrap();
-    assert_eq!(updated.created_at, layer.created_at);
+    assert_eq!(
+        updated.created_at.timestamp_micros(),
+        layer.created_at.timestamp_micros()
+    );
     assert_eq!(load_gis_layer(&ws, &layer.id).unwrap().sectors.len(), 1);
     let layers = list_gis_layers(&ws).unwrap();
     let l = layers.iter().find(|l| l.id == layer.id).unwrap();
