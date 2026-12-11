@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { MODULES, type ModuleDef, type ModuleId } from "@/lib/modules";
 import { cn, modKey } from "@/lib/utils";
 
@@ -6,15 +6,13 @@ interface Props {
   active: ModuleId;
   collapsed: boolean;
   onSelect: (id: ModuleId) => void;
-  onToggleCollapsed: () => void;
   onOpenSettings: () => void;
   settingsOpen?: boolean;
 }
 
 const GROUPS: ModuleDef["group"][] = ["Data", "Analysis", "Reference"];
 
-export function Sidebar({ active, collapsed, onSelect, onToggleCollapsed, onOpenSettings, settingsOpen }: Props) {
-
+export function Sidebar({ active, collapsed, onSelect, onOpenSettings, settingsOpen }: Props) {
   const item = (m: ModuleDef) => {
     const index = MODULES.indexOf(m);
     const shortcut = index < 9 ? `${modKey}${index + 1}` : undefined;
@@ -74,7 +72,7 @@ export function Sidebar({ active, collapsed, onSelect, onToggleCollapsed, onOpen
           </div>
         ))}
       </div>
-      <div className="flex flex-col gap-0.5 border-t border-line-subtle p-2">
+      <div className="border-t border-line-subtle p-2">
         <button
           type="button"
           onClick={onOpenSettings}
@@ -101,20 +99,6 @@ export function Sidebar({ active, collapsed, onSelect, onToggleCollapsed, onOpen
               </span>
             </>
           )}
-        </button>
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-expanded={!collapsed}
-          className={cn(
-            "flex h-8 items-center gap-2.5 rounded-[var(--radius-control)] text-[12px] text-faint outline-offset-[-2px] hover:bg-hover hover:text-fg",
-            collapsed ? "justify-center" : "px-2.5",
-          )}
-          title={`${collapsed ? "Expand" : "Collapse"} sidebar (${modKey}B)`}
-        >
-          {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-          {!collapsed && <span>Collapse</span>}
         </button>
       </div>
     </nav>

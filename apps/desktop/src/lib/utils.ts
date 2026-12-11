@@ -59,7 +59,8 @@ export function shortPath(path: string, segments = 2): string {
   return `…/${parts.slice(-segments).join("/")}`;
 }
 
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+export const isMac =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(`${navigator.platform} ${navigator.userAgent}`);
 export const modKey = isMac ? "⌘" : "Ctrl";
 
 /** Last path segment ("file.csv"). */

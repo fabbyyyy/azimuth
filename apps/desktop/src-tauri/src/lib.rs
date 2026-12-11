@@ -30,6 +30,14 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
+            // Windows and Linux draw their own single-row titlebar in the webview.
+            #[cfg(not(target_os = "macos"))]
+            {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_decorations(false);
+                }
+            }
+
             let workspace = Arc::new(WorkspaceManager::with_default_dir()?);
             let jobs = JobManager::with_runtime(tauri::async_runtime::handle().inner().clone());
             jobs.set_workspace(Some(workspace.clone()));

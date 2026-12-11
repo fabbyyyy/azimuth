@@ -28,7 +28,7 @@ import { AppContext, ToastStack, useToasts, type AppContextValue, type NavIntent
 import { MODULE_BY_ID, MODULES, type ModuleId } from "@/lib/modules";
 import { api, inTauri } from "@/lib/tauri";
 import type { AppInfo } from "@/lib/types";
-import { modKey, shortPath } from "@/lib/utils";
+import { isMac, modKey, shortPath } from "@/lib/utils";
 import { Spinner } from "@/components/ui/controls";
 import { ParseView } from "@/modules/ParseView";
 
@@ -63,6 +63,11 @@ export default function App() {
   }, []);
 
   const module = MODULE_BY_ID[storedModule] ?? MODULE_BY_ID.parse;
+
+  // Resolve the platform synchronously so the titlebar layout is stable on first paint;
+  // the backend-reported OS takes over once it arrives.
+  const desktop = inTauri();
+  const isMacOs = appInfo ? appInfo.os === "macos" : isMac;
 
   const navigate = useCallback(
     (id: ModuleId, intent?: NavIntent) => {
@@ -256,10 +261,12 @@ export default function App() {
           project={project.active}
           module={module}
           runningJobs={jobs.running.length}
-          isDark={theme.isDark}
+          macInset={desktop && isMacOs}
+          windowControls={desktop && !isMacOs}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
           onOpenProjects={() => setProjectsOpen(true)}
           onOpenPalette={() => setPaletteOpen(true)}
-          onToggleTheme={theme.toggle}
           onToggleJobs={() => setJobsOpen((o) => !o)}
         />
         <div className="flex min-h-0 flex-1">
@@ -267,7 +274,6 @@ export default function App() {
             active={module.id}
             collapsed={sidebarCollapsed}
             onSelect={setModuleId}
-            onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
             onOpenSettings={() => setSettingsOpen(true)}
             settingsOpen={settingsOpen}
           />

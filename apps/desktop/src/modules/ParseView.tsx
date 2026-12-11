@@ -484,25 +484,29 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
     }
   };
 
-  const sampleMo = inspect?.mos[0]?.mo_name ?? "EUtranCellFDD";
+  // Real MO name once inputs have been inspected; a generic placeholder otherwise.
+  const sampleMo = inspect?.mos[0]?.mo_name ?? null;
+  const moToken = sampleMo ? sampleMo.replace(/[^\p{L}\p{N}_-]/gu, "_") : "<MO>";
   const sampleColumn = inspect?.mos[0]?.attributes.find((a) => /[a-z][A-Z]/.test(a)) ?? "administrativeState";
-  const fileName = (() => {
-    if (!writesFiles) return null;
-    const safe = sampleMo.replace(/[^\p{L}\p{N}_-]/gu, "_");
-    if (cfg.format === "xlsx") return `${cfg.file_prefix}parsed_output${cfg.file_suffix}.xlsx`;
-    const ext =
-      (cfg.format === "csv" || cfg.format === "csv_and_duck_db") && cfg.delimiter === "\t"
+  const fileExt =
+    cfg.format === "xlsx"
+      ? "xlsx"
+      : (cfg.format === "csv" || cfg.format === "csv_and_duck_db") && cfg.delimiter === "\t"
         ? "tsv"
         : cfg.format === "tsv"
           ? "tsv"
           : cfg.format.startsWith("parquet")
             ? "parquet"
             : "csv";
-    return `${cfg.file_prefix}${safe}${cfg.file_suffix}.${ext}`;
-  })();
-  const tablePreview = writesDb
-    ? `${sanitizeIdentifier(sampleMo)}${cfg.snapshot_tag?.trim() ? `__${sanitizeIdentifier(cfg.snapshot_tag).replace(/^t_/, "")}` : ""}`
+  const fileName = writesFiles
+    ? cfg.format === "xlsx"
+      ? `${cfg.file_prefix}parsed_output${cfg.file_suffix}.xlsx`
+      : `${cfg.file_prefix}${moToken}${cfg.file_suffix}.${fileExt}`
     : null;
+  const namingCustomized = cfg.file_prefix !== "" || cfg.file_suffix !== "";
+  const snapshotSuffix = cfg.snapshot_tag?.trim() ? `__${sanitizeIdentifier(cfg.snapshot_tag).replace(/^t_/, "")}` : "";
+  const tablePreview = writesDb ? `${sampleMo ? sanitizeIdentifier(sampleMo) : "<MO>"}${snapshotSuffix}` : null;
+  const showOutputPreview = inputs.length > 0 && (fileName !== null || tablePreview !== null);
 
   const isCustomDelim = !DELIMS.some((d) => d.value === cfg.delimiter);
 
@@ -909,6 +913,12 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
                           <Input mono value={cfg.list_separator} onChange={(e) => patch({ list_separator: e.target.value })} />
                         </Field>
                       </div>
+                      {namingCustomized && fileName && (
+                        <p className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-faint">
+                          <span className="shrink-0">Files are named</span>
+                          <code className="selectable truncate font-mono text-muted">{fileName}</code>
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex flex-col gap-2.5">
@@ -1009,8 +1019,9 @@ function ParseDumps({ onDatasetsChanged }: { onDatasetsChanged: () => void }) {
               <span className="shrink-0 text-muted">{FORMAT_LABEL[cfg.format]}</span>
               {problems.length > 0 && <ProblemsSummary problems={problems} muted={inputs.length === 0} />}
             </div>
-            {(fileName || tablePreview) && (
+            {showOutputPreview && (
               <div className="flex min-w-0 items-center gap-4 font-mono text-[11.5px] text-muted">
+                <span className="shrink-0 font-sans text-faint">Output:</span>
                 {fileName && (
                   <span
                     className="selectable flex min-w-0 items-center gap-1.5"
