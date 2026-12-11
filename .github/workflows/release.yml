@@ -1,0 +1,464 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark GitHub Release as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      macos_signed: ${{ steps.meta.outputs.macos_signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag and workspace versions
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::Tag '${TAG}' must start with 'v' followed by semver (e.g. v0.1.0)"
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "${VERSION}" == *-* ]] || [ "${INPUT_PRERELEASE}" = "true" ]; then
+            PRERELEASE="true"
+          fi
+
+          python3 - "${VERSION}" <<'PY'
+          import json, re, sys
+          expected = sys.argv[1]
+
+          cargo = open("Cargo.toml", encoding="utf-8").read()
+          m = re.search(r'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"', cargo)
+          cargo_ver = m.group(1) if m else None
+          pkg_ver = json.load(open("apps/desktop/package.json", encoding="utf-8"))["version"]
+          tauri_ver = json.load(open("apps/desktop/src-tauri/tauri.conf.json", encoding="utf-8"))["version"]
+
+          versions = {
+              "Cargo.toml": cargo_ver,
+              "apps/desktop/package.json": pkg_ver,
+              "apps/desktop/src-tauri/tauri.conf.json": tauri_ver,
+          }
+          mismatches = {k: v for k, v in versions.items() if v != expected}
+          if mismatches:
+              print(f"Version mismatch for tag v{expected}: {mismatches}", file=sys.stderr)
+              print("Run: python3 scripts/bump-version.py " + expected, file=sys.stderr)
+              sys.exit(1)
+          print(f"Verified version {expected} across all manifests.")
+          PY
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "macos_signed=${HAS_APPLE_CERT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create or reuse draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; reusing it."
+          else
+            FLAGS=(--draft --target "${GITHUB_SHA}" --title "Azimuth ${TAG}" --generate-notes)
+            if [ "${PRERELEASE}" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "${TAG}" "${FLAGS[@]}"
+          fi
+
+  build-desktop:
+    name: Build desktop (${{ matrix.name }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-arm64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            bundles: dmg
+          - name: macos-x64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            bundles: dmg
+          - name: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - name: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            bundles: appimage,deb
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            pkg-config \
+            build-essential \
+            curl \
+            wget \
+            file
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-desktop-${{ matrix.name }}
+
+      - name: Install frontend dependencies
+        run: pnpm --dir apps/desktop install --frozen-lockfile
+
+      - name: Build Tauri desktop bundles
+        env:
+          # Optional Apple Developer signing & notarization (safe to leave unset)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          pnpm --dir apps/desktop tauri build --target ${{ matrix.rust_target }} --bundles ${{ matrix.bundles }}
+
+      - name: Collect and normalize bundle filenames
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ matrix.rust_target }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          BUNDLE_DIR="target/${TARGET}/release/bundle"
+          mkdir -p release-dist
+
+          case "${NAME}" in
+            macos-arm64)
+              DMG=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
+              cp "${DMG}" "release-dist/Azimuth-${VERSION}-macos-arm64.dmg"
+              ;;
+            macos-x64)
+              DMG=$(find "${BUNDLE_DIR}/dmg" -maxdepth 1 -name '*.dmg' | head -n 1)
+              cp "${DMG}" "release-dist/Azimuth-${VERSION}-macos-x64.dmg"
+              ;;
+            windows-x64)
+              EXE=$(find "${BUNDLE_DIR}/nsis" -maxdepth 1 -name '*-setup.exe' | head -n 1)
+              MSI=$(find "${BUNDLE_DIR}/msi" -maxdepth 1 -name '*.msi' | head -n 1)
+              cp "${EXE}" "release-dist/Azimuth-${VERSION}-windows-x64-setup.exe"
+              cp "${MSI}" "release-dist/Azimuth-${VERSION}-windows-x64.msi"
+              ;;
+            linux-x64)
+              APPIMAGE=$(find "${BUNDLE_DIR}/appimage" -maxdepth 1 -name '*.AppImage' | head -n 1)
+              DEB=$(find "${BUNDLE_DIR}/deb" -maxdepth 1 -name '*.deb' | head -n 1)
+              cp "${APPIMAGE}" "release-dist/Azimuth-${VERSION}-linux-x86_64.AppImage"
+              cp "${DEB}" "release-dist/Azimuth-${VERSION}-linux-amd64.deb"
+              ;;
+          esac
+
+          ls -lh release-dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: release-dist/*
+          if-no-files-found: error
+
+  build-cli:
+    name: Build CLI (${{ matrix.name }})
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: darwin-arm64
+            os: macos-latest
+            rust_target: aarch64-apple-darwin
+            archive: tar.gz
+            smoke: true
+          - name: darwin-x64
+            os: macos-latest
+            rust_target: x86_64-apple-darwin
+            archive: tar.gz
+            smoke: false
+          - name: linux-x64
+            os: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            smoke: true
+          - name: windows-x64
+            os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            archive: zip
+            smoke: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-cli-${{ matrix.name }}
+
+      - name: Build azimuth CLI
+        run: cargo build --release --locked -p azimuth-cli --target ${{ matrix.rust_target }}
+
+      - name: Smoke test CLI binary
+        if: matrix.smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.rust_target }}/release/azimuth"
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            BIN="${BIN}.exe"
+          fi
+          "${BIN}" --version
+          "${BIN}" formats
+
+      - name: Package CLI archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ matrix.rust_target }}
+          NAME: ${{ matrix.name }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          STAGE="cli-stage/azimuth-cli-${VERSION}-${NAME}"
+          mkdir -p "${STAGE}" release-dist
+
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            cp "target/${TARGET}/release/azimuth.exe" "${STAGE}/"
+          else
+            cp "target/${TARGET}/release/azimuth" "${STAGE}/"
+            chmod +x "${STAGE}/azimuth"
+          fi
+          cp LICENSE README.md "${STAGE}/"
+
+          if [ "${ARCHIVE}" = "zip" ]; then
+            (cd cli-stage && 7z a "../release-dist/azimuth-cli-${VERSION}-${NAME}.zip" "azimuth-cli-${VERSION}-${NAME}")
+          else
+            tar -C cli-stage -czf "release-dist/azimuth-cli-${VERSION}-${NAME}.tar.gz" "azimuth-cli-${VERSION}-${NAME}"
+          fi
+
+          ls -lh release-dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.name }}
+          path: release-dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [prepare, build-desktop, build-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and Homebrew Cask formula
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REPO: ${{ github.repository }}
+          MACOS_SIGNED: ${{ needs.prepare.outputs.macos_signed }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum $(LC_ALL=C ls -1) > SHA256SUMS
+          cat SHA256SUMS
+
+          ARM_SHA=$(awk "/Azimuth-${VERSION}-macos-arm64\.dmg$/ {print \$1}" SHA256SUMS)
+          X64_SHA=$(awk "/Azimuth-${VERSION}-macos-x64\.dmg$/ {print \$1}" SHA256SUMS)
+
+          cat > azimuth.rb <<EOF
+          cask "azimuth" do
+            arch arm: "arm64", intel: "x64"
+
+            version "${VERSION}"
+            sha256 arm:   "${ARM_SHA}",
+                   intel: "${X64_SHA}"
+
+            url "https://github.com/${REPO}/releases/download/v#{version}/Azimuth-#{version}-macos-#{arch}.dmg"
+            name "Azimuth"
+            desc "Local-first desktop workbench for mobile network CM/PM analytics"
+            homepage "https://github.com/${REPO}"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            depends_on macos: ">= :big_sur"
+
+            app "Azimuth.app"
+
+            zap trash: [
+              "~/Library/Application Support/io.azimuth.desktop",
+              "~/Library/Caches/io.azimuth.desktop",
+              "~/Library/Preferences/io.azimuth.desktop.plist",
+              "~/Library/Saved Application State/io.azimuth.desktop.savedState",
+            ]
+          end
+          EOF
+
+          if [ "${MACOS_SIGNED}" != "true" ]; then
+            python3 - <<'PY'
+          path = "azimuth.rb"
+          text = open(path, encoding="utf-8").read()
+          caveat = '''
+            caveats <<~EOS
+              Azimuth is currently distributed without Apple notarization.
+              If macOS blocks the first launch, install with `--no-quarantine` or run:
+                xattr -cr /Applications/Azimuth.app
+            EOS
+          end
+          '''
+          text = text.rstrip().removesuffix("end") + caveat
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+          fi
+
+      - name: Update Homebrew Tap (if HOMEBREW_TAP_TOKEN is configured)
+        if: secrets.HOMEBREW_TAP_TOKEN != '' && needs.prepare.outputs.prerelease != 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'fabbyyyy/homebrew-tap' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" homebrew-tap
+          mkdir -p homebrew-tap/Casks
+          cp release-assets/azimuth.rb homebrew-tap/Casks/azimuth.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/azimuth.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(cask): bump azimuth to ${VERSION}"
+            git push origin HEAD
+          fi
+
+      - name: Upload assets and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REPO: ${{ github.repository }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          MACOS_SIGNED: ${{ needs.prepare.outputs.macos_signed }}
+        run: |
+          set -euo pipefail
+          gh release upload "${TAG}" release-assets/* --clobber
+
+          SIGNING_NOTE=""
+          if [ "${MACOS_SIGNED}" != "true" ]; then
+            SIGNING_NOTE=$(cat <<'EOF'
+
+          > **First launch note (unsigned open-source build):**
+          > - **macOS:** If Gatekeeper blocks opening the app, run `xattr -cr /Applications/Azimuth.app` once (or install via Homebrew with `--no-quarantine`).
+          > - **Windows:** If SmartScreen appears, click **More info → Run anyway**.
+          EOF
+          )
+          fi
+
+          NOTES_FILE=$(mktemp)
+          cat > "${NOTES_FILE}" <<EOF
+          ## Downloads
+
+          | Platform | Architecture | Installer / Archive |
+          | --- | --- | --- |
+          | **macOS** | Apple Silicon (M1–M4) | \`Azimuth-${VERSION}-macos-arm64.dmg\` |
+          | **macOS** | Intel (x64) | \`Azimuth-${VERSION}-macos-x64.dmg\` |
+          | **Windows** | x64 | \`Azimuth-${VERSION}-windows-x64-setup.exe\` / \`Azimuth-${VERSION}-windows-x64.msi\` |
+          | **Linux** | x86_64 | \`Azimuth-${VERSION}-linux-x86_64.AppImage\` / \`Azimuth-${VERSION}-linux-amd64.deb\` |
+          | **CLI** | macOS / Linux / Windows | \`azimuth-cli-${VERSION}-*.tar.gz\` / \`.zip\` |
+          ${SIGNING_NOTE}
+
+          Verify downloads against \`SHA256SUMS\`.
+          EOF
+
+          EXISTING_NOTES=$(gh release view "${TAG}" --json body --jq '.body')
+          if [ -n "${EXISTING_NOTES}" ]; then
+            printf "\n---\n\n%s\n" "${EXISTING_NOTES}" >> "${NOTES_FILE}"
+          fi
+
+          EDIT_FLAGS=(--draft=false --title "Azimuth ${TAG}" --notes-file "${NOTES_FILE}")
+          if [ "${PRERELEASE}" = "true" ]; then
+            EDIT_FLAGS+=(--prerelease)
+          fi
+          gh release edit "${TAG}" "${EDIT_FLAGS[@]}"

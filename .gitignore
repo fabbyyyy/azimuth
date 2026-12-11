@@ -29,3 +29,5 @@ dist-ssr/
 # Logs & temporary artifacts
 *.log
 .playwright-cli/
+__pycache__/
+*.pyc

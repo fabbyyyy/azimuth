@@ -25,7 +25,10 @@
         "dragDropEnabled": true,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 18, "y": 28 }
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 28
+        }
       }
     ],
     "security": {
@@ -34,7 +37,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "msi", "nsis", "appimage", "deb"],
+    "targets": [
+      "dmg",
+      "msi",
+      "nsis",
+      "appimage",
+      "deb"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -43,9 +52,19 @@
       "icons/icon.ico"
     ],
     "category": "Utility",
+    "publisher": "Azimuth Contributors",
+    "homepage": "https://github.com/fabbyyyy/azimuth",
     "shortDescription": "Local-first CM/PM analytics for mobile networks",
     "longDescription": "Azimuth parses, queries, audits and visualizes mobile network configuration (CM) and performance (PM) data with an embedded DuckDB engine.",
     "copyright": "Copyright Azimuth Contributors. Licensed under Apache-2.0.",
-    "license": "Apache-2.0"
+    "license": "Apache-2.0",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }
